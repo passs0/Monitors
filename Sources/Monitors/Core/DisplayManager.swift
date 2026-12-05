@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import IOKit
 import Observation
 
 @MainActor
@@ -14,9 +15,11 @@ final class DisplayManager {
 
     private typealias SetRotationFn = @convention(c) (CGDirectDisplayID, Int32) -> Int32
     private typealias ConfigureEnabledFn = @convention(c) (CGDisplayConfigRef?, CGDirectDisplayID, Bool) -> Int32
+    private typealias GetDisplayListFn = @convention(c) (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> Int32
     private let skyLightHandle: UnsafeMutableRawPointer?
     private let setRotationFn: SetRotationFn?
     private let configureEnabledFn: ConfigureEnabledFn?
+    private let getDisplayListFn: GetDisplayListFn?
 
     @ObservationIgnored nonisolated(unsafe) private var callbackRegistered = false
 
@@ -25,6 +28,7 @@ final class DisplayManager {
         self.skyLightHandle = slHandle
         self.setRotationFn = slHandle.flatMap { unsafeBitCast(dlsym($0, "SLSSetDisplayRotation"), to: SetRotationFn?.self) }
         self.configureEnabledFn = slHandle.flatMap { unsafeBitCast(dlsym($0, "SLSConfigureDisplayEnabled"), to: ConfigureEnabledFn?.self) }
+        self.getDisplayListFn = slHandle.flatMap { unsafeBitCast(dlsym($0, "SLSGetDisplayList"), to: GetDisplayListFn?.self) }
         self.brightnessController = BrightnessController(ddcController: ddcController)
         refreshDisplays()
         registerReconfigurationCallback()
@@ -113,7 +117,7 @@ final class DisplayManager {
             return lhs.bounds.minX < rhs.bounds.minX
         }
         let activeSet = Set(displays.map(\.id))
-        disconnectedDisplays.removeAll { activeSet.contains($0.id) }
+        syncDisconnectedDisplays(excluding: activeSet)
 
         // Probe DDC off the main thread so UI and HID events never block.
         if !externalIDs.isEmpty {
@@ -247,9 +251,101 @@ final class DisplayManager {
                 refreshDisplays()
             } else {
                 CGCancelDisplayConfiguration(config)
-                disconnectedDisplays.removeAll { $0.id == displayID }
             }
         }
+    }
+
+    /// Discovers physically connected external displays that were software-disabled
+    /// (including across app restarts) via SkyLight's full display list and IOKit.
+    private func syncDisconnectedDisplays(excluding activeSet: Set<CGDirectDisplayID>) {
+        disconnectedDisplays.removeAll { activeSet.contains($0.id) }
+
+        guard let getDisplayListFn else { return }
+        var allIDs = [CGDirectDisplayID](repeating: 0, count: 32)
+        var count: UInt32 = 0
+        guard getDisplayListFn(UInt32(allIDs.count), &allIDs, &count) == 0 else { return }
+
+        let iokitProducts = connectedIOKitDisplayNames()
+        var synced: [DisplayInfo] = []
+
+        for id in allIDs.prefix(Int(count)) where !activeSet.contains(id) {
+            guard CGDisplayIsBuiltin(id) == 0 else { continue }
+            let vendor = CGDisplayVendorNumber(id)
+            let model = CGDisplayModelNumber(id)
+            let serial = CGDisplaySerialNumber(id)
+            guard (vendor != 0 || model != 0),
+                  vendor != UInt32.max,
+                  model != UInt32.max else {
+                continue
+            }
+
+            let existing = disconnectedDisplays.first(where: { $0.id == id })
+            let iokitMatch = iokitProducts.first { entry in
+                entry.vendor == vendor && entry.model == model && (serial == 0 || entry.serial == 0 || entry.serial == serial)
+            }
+
+            // On Apple Silicon, IOMobileFramebufferShim lists only physically attached sinks.
+            // If IOKit shims exist and this display isn't among them, it was unplugged.
+            if !iokitProducts.isEmpty && iokitMatch == nil && existing == nil {
+                continue
+            }
+
+            if let existing {
+                synced.append(existing)
+            } else {
+                let name = iokitMatch?.name ?? "External Display \(id)"
+                synced.append(DisplayInfo(
+                    id: id,
+                    name: name,
+                    vendorNumber: vendor,
+                    modelNumber: model,
+                    serialNumber: serial,
+                    isBuiltIn: false,
+                    isMain: false,
+                    hasNotch: false,
+                    bounds: .zero,
+                    rotation: 0,
+                    currentMode: nil,
+                    availableModes: [],
+                    supportsDDC: false,
+                    brightness: 1.0,
+                    ddcVolume: 50,
+                    isMuted: false,
+                    usesSoftwareDimming: true
+                ))
+            }
+        }
+
+        disconnectedDisplays = synced
+    }
+
+    private func connectedIOKitDisplayNames() -> [(vendor: UInt32, model: UInt32, serial: UInt32, name: String)] {
+        var iter: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOMobileFramebufferShim"), &iter) == KERN_SUCCESS else {
+            return []
+        }
+        defer { IOObjectRelease(iter) }
+
+        var results: [(vendor: UInt32, model: UInt32, serial: UInt32, name: String)] = []
+        var service = IOIteratorNext(iter)
+        while service != 0 {
+            defer {
+                IOObjectRelease(service)
+                service = IOIteratorNext(iter)
+            }
+            guard let attrs = IORegistryEntryCreateCFProperty(service, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
+                  let prod = attrs["ProductAttributes"] as? [String: Any] else {
+                continue
+            }
+            let vendor = (prod["LegacyManufacturerID"] as? NSNumber)?.uint32Value ?? 0
+            let model = (prod["ProductID"] as? NSNumber)?.uint32Value ?? 0
+            let serial = (prod["SerialNumber"] as? NSNumber)?.uint32Value ?? 0
+            let name = (prod["ProductName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "External Display"
+            if vendor != 0 || model != 0 {
+                results.append((vendor, model, serial, name))
+            }
+        }
+        return results
     }
 
     static let commonInputSources: [(code: Int, name: String)] = [
