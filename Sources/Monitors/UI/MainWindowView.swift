@@ -66,7 +66,7 @@ struct MainWindowView: View {
                 selectedDisplayID = appState.displayManager.displays.first?.id
             }
         }
-        .onChange(of: appState.displayManager.displays.map(\.id)) { _, ids in
+        .onChange(of: allDisplays.map(\.id)) { _, ids in
             if let current = selectedDisplayID, ids.contains(current) { return }
             selectedDisplayID = ids.first
         }
@@ -83,9 +83,21 @@ struct MainWindowView: View {
         }
     }
 
+    private var allDisplays: [DisplayInfo] {
+        (appState.displayManager.displays + appState.displayManager.disconnectedDisplays)
+            .sorted { lhs, rhs in
+                if lhs.isBuiltIn != rhs.isBuiltIn { return lhs.isBuiltIn }
+                return lhs.id < rhs.id
+            }
+    }
+
+    private func isDisplayDisconnected(_ id: CGDirectDisplayID) -> Bool {
+        appState.displayManager.disconnectedDisplays.contains { $0.id == id }
+    }
+
     private var selectedDisplay: DisplayInfo? {
-        appState.displayManager.displays.first(where: { $0.id == selectedDisplayID })
-            ?? appState.displayManager.displays.first
+        allDisplays.first(where: { $0.id == selectedDisplayID })
+            ?? allDisplays.first
     }
 
     // MARK: - Displays Pane (Apple System Settings Style)
@@ -111,8 +123,9 @@ struct MainWindowView: View {
     private var displaySelectorStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 16) {
-                ForEach(appState.displayManager.displays) { display in
+                ForEach(allDisplays) { display in
                     let isSelected = display.id == selectedDisplay?.id
+                    let disconnected = isDisplayDisconnected(display.id)
                     Button {
                         selectedDisplayID = display.id
                     } label: {
@@ -120,15 +133,19 @@ struct MainWindowView: View {
                             Image(systemName: display.symbolName)
                                 .font(.system(size: 32, weight: .light))
                                 .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                .foregroundStyle(disconnected ? AnyShapeStyle(.tertiary) : (isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary)))
                                 .frame(width: 84, height: 50)
 
                             Text(display.name)
                                 .font(.caption.weight(isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? .primary : .secondary)
+                                .foregroundStyle(disconnected ? .tertiary : (isSelected ? .primary : .secondary))
                                 .lineLimit(1)
 
-                            if let mode = display.currentMode {
+                            if disconnected {
+                                Text("Disconnected")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            } else if let mode = display.currentMode {
                                 Text(mode.resolutionLabel)
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.tertiary)
@@ -143,30 +160,7 @@ struct MainWindowView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(display.name)
-                    .accessibilityValue(display.currentMode?.resolutionLabel ?? "")
-                }
-
-                ForEach(appState.displayManager.disconnectedDisplays) { display in
-                    VStack(spacing: 8) {
-                        Image(systemName: display.symbolName)
-                            .font(.system(size: 32, weight: .light))
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 84, height: 50)
-
-                        Text(display.name)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-
-                        Button("Reconnect") {
-                            appState.displayManager.setDisplayEnabled(true, for: display.id)
-                        }
-                        .controlSize(.mini)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .opacity(0.75)
+                    .accessibilityValue(disconnected ? "Disconnected" : (display.currentMode?.resolutionLabel ?? ""))
                 }
             }
             .padding(.horizontal, 20)
@@ -175,8 +169,20 @@ struct MainWindowView: View {
     }
 
     private func displaySettingsForm(for display: DisplayInfo) -> some View {
-        Form {
-            if appState.displayManager.displays.count > 1 {
+        let disconnected = isDisplayDisconnected(display.id)
+        return Form {
+            if !display.isBuiltIn && (disconnected || appState.displayManager.displays.count > 1) {
+                Section("Connection") {
+                    Toggle("Display Connected", isOn: Binding(
+                        get: { !disconnected },
+                        set: { enabled in
+                            appState.displayManager.setDisplayEnabled(enabled, for: display.id)
+                        }
+                    ))
+                }
+            }
+
+            if !disconnected && appState.displayManager.displays.count > 1 {
                 Section {
                     LabeledContent("Use as") {
                         Picker("Use as", selection: Binding(
@@ -417,17 +423,6 @@ struct MainWindowView: View {
                 }
                 LabeledContent("Display ID", value: "\(display.id)")
                 LabeledContent("Vendor / Model", value: String(format: "0x%04X / 0x%04X", display.vendorNumber, display.modelNumber))
-            }
-
-            if !display.isBuiltIn && appState.displayManager.displays.count > 1 {
-                Section("Connection") {
-                    Toggle("Display Connected", isOn: Binding(
-                        get: { true },
-                        set: { enabled in
-                            appState.displayManager.setDisplayEnabled(enabled, for: display.id)
-                        }
-                    ))
-                }
             }
         }
         .formStyle(.grouped)
