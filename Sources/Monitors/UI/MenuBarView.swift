@@ -41,11 +41,9 @@ struct MenuBarView: View {
                 Divider()
                 submenusSection
             }
-            Divider()
-            footerSection
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
         .frame(width: 330)
         .fixedSize(horizontal: false, vertical: true)
         .background(.clear)
@@ -675,50 +673,6 @@ struct MenuBarView: View {
         }
     }
 
-    private var footerSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HoverMenuRow {
-                onDismiss()
-                onOpenSettings()
-            } label: {
-                HStack {
-                    Text("Display Settings…")
-                        .font(.system(size: 13))
-                    Spacer()
-                    Text("⌘,")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .keyboardShortcut(",", modifiers: .command)
-
-            HoverMenuRow {
-                onDismiss()
-                Task { await appState.updateService.checkForUpdates(presentIfUpToDate: true) }
-            } label: {
-                Text("Check for Updates…")
-                    .font(.system(size: 13))
-            }
-
-            Divider()
-                .padding(.vertical, 3)
-                .padding(.horizontal, 6)
-
-            HoverMenuRow {
-                NSApplication.shared.terminate(nil)
-            } label: {
-                HStack {
-                    Text("Quit Display Utility")
-                        .font(.system(size: 13))
-                    Spacer()
-                    Text("⌘Q")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .keyboardShortcut("q", modifiers: .command)
-        }
-    }
 }
 
 private struct HoverMenuRow<Label: View>: View {
