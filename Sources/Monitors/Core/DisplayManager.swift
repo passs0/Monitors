@@ -22,6 +22,8 @@ final class DisplayManager {
     private let getDisplayListFn: GetDisplayListFn?
 
     @ObservationIgnored nonisolated(unsafe) private var callbackRegistered = false
+    @ObservationIgnored private var refreshWorkItem: DispatchWorkItem?
+    @ObservationIgnored private var togglingDisplayIDs: Set<CGDirectDisplayID> = []
 
     init() {
         let slHandle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
@@ -224,33 +226,47 @@ final class DisplayManager {
     }
 
     func setDisplayEnabled(_ enabled: Bool, for displayID: CGDirectDisplayID) {
-        guard let configureEnabledFn else { return }
+        guard let configureEnabledFn, !togglingDisplayIDs.contains(displayID) else { return }
+
         if !enabled {
             // Never allow disconnecting the last active display.
             guard displays.count > 1,
-                  let target = displays.first(where: { $0.id == displayID }) else {
+                  let idx = displays.firstIndex(where: { $0.id == displayID }) else {
                 return
             }
-            var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
-            if configureEnabledFn(config, displayID, false) == 0,
-               CGCompleteDisplayConfiguration(config, .forSession) == .success {
-                if !disconnectedDisplays.contains(where: { $0.id == displayID }) {
-                    disconnectedDisplays.append(target)
-                }
-                refreshDisplays()
-            } else {
-                CGCancelDisplayConfiguration(config)
+            let target = displays.remove(at: idx)
+            if !disconnectedDisplays.contains(where: { $0.id == displayID }) {
+                disconnectedDisplays.append(target)
             }
         } else {
+            guard let idx = disconnectedDisplays.firstIndex(where: { $0.id == displayID }) else { return }
+            let target = disconnectedDisplays.remove(at: idx)
+            if !displays.contains(where: { $0.id == displayID }) {
+                displays.append(target)
+            }
+        }
+
+        togglingDisplayIDs.insert(displayID)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
-            if configureEnabledFn(config, displayID, true) == 0,
-               CGCompleteDisplayConfiguration(config, .forSession) == .success {
-                disconnectedDisplays.removeAll { $0.id == displayID }
-                refreshDisplays()
-            } else {
-                CGCancelDisplayConfiguration(config)
+            var succeeded = false
+            if CGBeginDisplayConfiguration(&config) == .success, let config {
+                if configureEnabledFn(config, displayID, enabled) == 0,
+                   CGCompleteDisplayConfiguration(config, .forSession) == .success {
+                    succeeded = true
+                } else {
+                    CGCancelDisplayConfiguration(config)
+                }
+            }
+
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.togglingDisplayIDs.remove(displayID)
+                if !succeeded {
+                    self.refreshDisplays()
+                } else {
+                    self.scheduleRefresh()
+                }
             }
         }
     }
@@ -515,6 +531,17 @@ final class DisplayManager {
             .sorted { $0.refreshRate > $1.refreshRate }
     }
 
+    private func scheduleRefresh() {
+        refreshWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.refreshDisplays()
+            }
+        }
+        refreshWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+    }
+
     private func registerReconfigurationCallback() {
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         if CGDisplayRegisterReconfigurationCallback(Self.reconfigurationCallback, selfPtr) == .success {
@@ -526,7 +553,7 @@ final class DisplayManager {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.refreshDisplays()
+                self?.scheduleRefresh()
             }
         }
     }
@@ -535,7 +562,7 @@ final class DisplayManager {
         guard let userInfo, !flags.contains(.beginConfigurationFlag) else { return }
         let manager = Unmanaged<DisplayManager>.fromOpaque(userInfo).takeUnretainedValue()
         Task { @MainActor in
-            manager.refreshDisplays()
+            manager.scheduleRefresh()
         }
     }
 }
