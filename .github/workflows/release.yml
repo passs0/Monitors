@@ -25,11 +25,14 @@ jobs:
           xcodebuild -version
 
       - name: Import Code Signing Certificate
-        if: ${{ secrets.CODESIGN_P12 != '' }}
         env:
           CODESIGN_P12: ${{ secrets.CODESIGN_P12 }}
           CODESIGN_PASSWORD: ${{ secrets.CODESIGN_PASSWORD }}
         run: |
+          if [ -z "$CODESIGN_P12" ]; then
+            echo "No CODESIGN_P12 secret configured; skipping certificate import."
+            exit 0
+          fi
           KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
           KEYCHAIN_PASS="$(openssl rand -hex 16)"
           echo "$CODESIGN_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
