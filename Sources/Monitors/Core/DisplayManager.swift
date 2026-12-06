@@ -193,14 +193,17 @@ final class DisplayManager {
         }
     }
 
-    func setMirror(displayID: CGDirectDisplayID, mirrorOf masterID: CGDirectDisplayID) {
+    @discardableResult
+    func setMirror(displayID: CGDirectDisplayID, mirrorOf masterID: CGDirectDisplayID) -> Bool {
         var config: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return false }
         CGConfigureDisplayMirrorOfDisplay(config, displayID, masterID)
         if CGCompleteDisplayConfiguration(config, .permanently) == .success {
             refreshDisplays()
+            return true
         } else {
             CGCancelDisplayConfiguration(config)
+            return false
         }
     }
 
@@ -285,7 +288,8 @@ final class DisplayManager {
         var synced: [DisplayInfo] = []
 
         for id in allIDs.prefix(Int(count)) where !activeSet.contains(id) {
-            guard CGDisplayIsBuiltin(id) == 0 else { continue }
+            guard CGDisplayIsBuiltin(id) == 0,
+                  CGDisplayIsInMirrorSet(id) == 0 else { continue }
             let vendor = CGDisplayVendorNumber(id)
             let model = CGDisplayModelNumber(id)
             let serial = CGDisplaySerialNumber(id)
@@ -302,7 +306,7 @@ final class DisplayManager {
 
             // On Apple Silicon, IOMobileFramebufferShim lists only physically attached sinks.
             // If IOKit shims exist and this display isn't among them, it was unplugged.
-            if !iokitProducts.isEmpty && iokitMatch == nil && existing == nil {
+            if !iokitProducts.isEmpty && iokitMatch == nil {
                 continue
             }
 

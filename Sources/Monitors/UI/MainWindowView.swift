@@ -10,6 +10,7 @@ struct MainWindowView: View {
     @State private var showAllResolutions = false
     @State private var virtualHiDPIPresetWidth = 1920
     @State private var virtualHiDPIPresetHeight = 1080
+    @State private var isEnablingHiDPI = false
     @State private var openAtLogin = (SMAppService.mainApp.status == .enabled)
 
     // Virtual Screen creation state
@@ -255,16 +256,24 @@ struct MainWindowView: View {
 
             if !display.isBuiltIn {
                 Section {
-                    let activeMirror = appState.virtualDisplayService.activeDisplays.first { $0.mirroredToDisplayID == display.id }
+                    let activeMirror = appState.virtualDisplayService.activeDisplays.first {
+                        $0.mirroredToDisplayID == display.id || $0.displayID == display.id
+                    }
                     if let activeMirror {
                         LabeledContent("Virtual HiDPI Active") {
                             HStack(spacing: 10) {
                                 Text("\(activeMirror.width)×\(activeMirror.height) HiDPI")
                                     .foregroundStyle(.secondary)
                                 Button("Disable") {
-                                    appState.displayManager.setMirror(displayID: display.id, mirrorOf: kCGNullDirectDisplay)
+                                    let physicalID = activeMirror.mirroredToDisplayID
+                                    if let physicalID {
+                                        appState.displayManager.setMirror(displayID: physicalID, mirrorOf: kCGNullDirectDisplay)
+                                    }
                                     appState.virtualDisplayService.removeVirtualDisplay(id: activeMirror.id)
                                     appState.displayManager.refreshDisplays()
+                                    if let physicalID {
+                                        selectedDisplayID = physicalID
+                                    }
                                 }
                             }
                         }
@@ -282,7 +291,12 @@ struct MainWindowView: View {
                                     virtualHiDPIPresetHeight = (newW * 9) / 16
                                 }
 
-                                Button("Enable HiDPI") {
+                                Button(isEnablingHiDPI ? "Enabling…" : "Enable HiDPI") {
+                                    guard !isEnablingHiDPI,
+                                          !appState.virtualDisplayService.activeDisplays.contains(where: {
+                                              $0.mirroredToDisplayID == display.id || $0.displayID == display.id
+                                          }) else { return }
+                                    isEnablingHiDPI = true
                                     if let virtual = appState.virtualDisplayService.createVirtualDisplay(
                                         name: "\(display.name) HiDPI",
                                         width: virtualHiDPIPresetWidth,
@@ -290,14 +304,26 @@ struct MainWindowView: View {
                                         hiDPI: true,
                                         mirroredToDisplayID: display.id
                                     ) {
-                                        Task {
-                                            try? await Task.sleep(for: .milliseconds(350))
-                                            appState.displayManager.setMirror(displayID: display.id, mirrorOf: virtual.displayID)
-                                            try? await Task.sleep(for: .milliseconds(250))
+                                        Task { @MainActor in
+                                            defer { isEnablingHiDPI = false }
+                                            for _ in 0..<40 {
+                                                if CGDisplayIsOnline(virtual.displayID) != 0 { break }
+                                                try? await Task.sleep(for: .milliseconds(50))
+                                            }
+                                            if appState.displayManager.setMirror(displayID: display.id, mirrorOf: virtual.displayID) {
+                                                selectedDisplayID = virtual.displayID
+                                            } else {
+                                                appState.virtualDisplayService.removeVirtualDisplay(id: virtual.id)
+                                                appState.displayManager.refreshDisplays()
+                                            }
+                                            try? await Task.sleep(for: .milliseconds(150))
                                             NSApp.activate(ignoringOtherApps: true)
                                         }
+                                    } else {
+                                        isEnablingHiDPI = false
                                     }
                                 }
+                                .disabled(isEnablingHiDPI)
                                 .buttonStyle(.borderedProminent)
                             }
                         }

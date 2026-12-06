@@ -70,7 +70,7 @@ struct CreateVirtualDisplayIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let state = SharedAppStateRef.current else {
-            return .result(dialog: "Open Display Utility to create a virtual display.")
+            return .result(dialog: "Open Monitors to create a virtual display.")
         }
         if let created = state.virtualDisplayService.createVirtualDisplay(
             name: "Virtual Display",
