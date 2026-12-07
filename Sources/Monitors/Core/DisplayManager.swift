@@ -299,21 +299,21 @@ final class DisplayManager {
                 continue
             }
 
-            let existing = disconnectedDisplays.first(where: { $0.id == id })
             let iokitMatch = iokitProducts.first { entry in
                 entry.vendor == vendor && entry.model == model && (serial == 0 || entry.serial == 0 || entry.serial == serial)
             }
 
             // On Apple Silicon, IOMobileFramebufferShim lists only physically attached sinks.
-            // If IOKit shims exist and this display isn't among them, it was unplugged.
-            if !iokitProducts.isEmpty && iokitMatch == nil {
+            // If this display isn't among them, it was unplugged.
+            guard let iokitMatch else {
                 continue
             }
 
+            let existing = disconnectedDisplays.first(where: { $0.id == id })
             if let existing {
                 synced.append(existing)
             } else {
-                let name = iokitMatch?.name ?? "External Display \(id)"
+                let name = iokitMatch.name
                 synced.append(DisplayInfo(
                     id: id,
                     name: name,
