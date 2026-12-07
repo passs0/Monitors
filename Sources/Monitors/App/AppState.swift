@@ -73,7 +73,7 @@ final class AppState {
                 target = self.displayManager.displays.first(where: { !$0.isBuiltIn })
             }
             guard let target else { return nil }
-            let next = max(0.35, min(1.0, target.brightness + delta))
+            let next = max(0.05, min(1.0, target.brightness + delta))
             self.displayManager.setBrightness(next, for: target.id)
             return (target.name, next)
         }
@@ -135,10 +135,10 @@ final class AppState {
             return
         }
         let delta = current - prev
-        guard abs(delta) > 0.04 else { return }
+        guard abs(delta) > 0.015 else { return }
         lastBuiltInBrightness = current
         for display in displayManager.displays where !display.isBuiltIn {
-            let next = max(0.35, min(1.0, display.brightness + delta))
+            let next = max(0.05, min(1.0, display.brightness + delta))
             displayManager.setBrightness(next, for: display.id)
         }
     }
