@@ -117,7 +117,7 @@ final class VirtualDisplayService {
         guard let modeImp = class_getMethodImplementation(modeCls, modeInitSel) else {
             return nil
         }
-        typealias ModeInitFn = @convention(c) (AnyObject, Selector, UInt, UInt, Double) -> AnyObject?
+        typealias ModeInitFn = @Sendable @convention(c) (AnyObject, Selector, UInt, UInt, Double) -> AnyObject?
         let initMode = unsafeBitCast(modeImp, to: ModeInitFn.self)
 
         var modes: [AnyObject] = []
@@ -126,12 +126,10 @@ final class VirtualDisplayService {
 
         func appendMode(w: Int, h: Int, hz: Double) {
             let key = "\(w)x\(h)@\(Int(hz.rounded()))"
-            guard addedSizes.insert(key).inserted else { return }
-            if let mode = (class_createInstance(modeCls, 0) as? NSObject).flatMap({
-                initMode($0, modeInitSel, UInt(w), UInt(h), hz)
-            }) {
-                modes.append(mode)
-            }
+            guard addedSizes.insert(key).inserted,
+                  let instance = class_createInstance(modeCls, 0) as? NSObject,
+                  let mode = initMode(instance, modeInitSel, UInt(w), UInt(h), hz) else { return }
+            modes.append(mode)
         }
 
         appendMode(w: pixelWidth, h: pixelHeight, hz: effectiveHz)
