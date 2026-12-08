@@ -60,6 +60,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func dismissMenuBarExtraWindow() {
+        for win in NSApp.windows where win !== mainWindow && win.isVisible && win.className.contains("MenuBarExtra") {
+            win.orderOut(nil)
+        }
         if let win = NSApp.keyWindow, win !== mainWindow {
             win.orderOut(nil)
         }

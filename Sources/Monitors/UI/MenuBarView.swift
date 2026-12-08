@@ -381,7 +381,7 @@ struct MenuBarView: View {
                 Spacer()
                 if let shortcut {
                     Text(shortcut)
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.tertiary)
                 }
             }
