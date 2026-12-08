@@ -33,9 +33,10 @@ final class AppState {
     var streamManager = StreamManager()
     var edrOverlayService = EDROverlayService()
     var colorProfileService = ColorProfileService()
-    let hotkeyOSDService = HotkeyOSDService()
+    var hotkeyOSDService = HotkeyOSDService()
     var updateService = UpdateService()
     var keepAwakeService = KeepAwakeService()
+    var isTogglingExternalHiDPI = false
 
     private var pollingTask: Task<Void, Never>?
     private var lastDisplayIDs: Set<CGDirectDisplayID> = []
@@ -142,6 +143,90 @@ final class AppState {
             let next = max(0.05, min(1.0, display.brightness + delta))
             displayManager.setBrightness(next, for: display.id)
         }
+    }
+
+    func activeHiDPIMirror(for displayID: CGDirectDisplayID) -> VirtualDisplayConfig? {
+        virtualDisplayService.activeDisplays.first {
+            $0.mirroredToDisplayID == displayID || $0.displayID == displayID
+        }
+    }
+
+    func nativePixelDimensions(for display: DisplayInfo) -> (width: Int, height: Int) {
+        if let maxMode = display.availableModes.max(by: { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }) {
+            return (maxMode.pixelWidth, maxMode.pixelHeight)
+        }
+        if let current = display.currentMode {
+            return (current.pixelWidth, current.pixelHeight)
+        }
+        return (1920, 1080)
+    }
+
+    @discardableResult
+    func enableExternalHiDPI(
+        for display: DisplayInfo,
+        targetWidth: Int? = nil,
+        targetHeight: Int? = nil
+    ) async -> CGDirectDisplayID? {
+        guard !isTogglingExternalHiDPI,
+              !display.isBuiltIn,
+              activeHiDPIMirror(for: display.id) == nil else { return nil }
+
+        isTogglingExternalHiDPI = true
+        defer { isTogglingExternalHiDPI = false }
+
+        let native = nativePixelDimensions(for: display)
+        let extraModes = virtualDisplayService.scaledHiDPIResolutions(
+            forPhysicalWidth: native.width,
+            physicalHeight: native.height
+        )
+        let defaultTarget = extraModes.first(where: { $0.width <= 1920 }) ?? extraModes.first ?? (native.width, native.height)
+        let chosenW = targetWidth ?? defaultTarget.width
+        let chosenH = targetHeight ?? defaultTarget.height
+        let hz = display.currentMode?.refreshRate ?? 60.0
+        let physicalMM = CGDisplayScreenSize(display.id)
+
+        guard let virtual = virtualDisplayService.createVirtualDisplay(
+            name: "\(display.name) HiDPI",
+            width: chosenW,
+            height: chosenH,
+            refreshRate: hz >= 30.0 ? hz : 60.0,
+            hiDPI: true,
+            mirroredToDisplayID: display.id,
+            sizeInMillimeters: physicalMM,
+            extraHiDPIModes: extraModes
+        ) else {
+            return nil
+        }
+
+        for _ in 0..<40 {
+            if CGDisplayIsOnline(virtual.displayID) != 0 { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        guard displayManager.setMirror(displayID: display.id, mirrorOf: virtual.displayID) else {
+            virtualDisplayService.removeVirtualDisplay(id: virtual.id)
+            displayManager.refreshDisplays()
+            return nil
+        }
+
+        if let virtualDisplay = displayManager.displays.first(where: { $0.id == virtual.displayID }),
+           let hiDPIMode = virtualDisplay.availableModes.first(where: {
+               $0.isHiDPI && $0.width == chosenW && $0.height == chosenH
+           }) ?? virtualDisplay.availableModes.first(where: { $0.isHiDPI }) {
+            displayManager.applyDisplayMode(hiDPIMode, for: virtual.displayID)
+        }
+        return virtual.displayID
+    }
+
+    @discardableResult
+    func disableExternalHiDPI(for mirror: VirtualDisplayConfig) -> CGDirectDisplayID? {
+        let physicalID = mirror.mirroredToDisplayID
+        if let physicalID {
+            displayManager.setMirror(displayID: physicalID, mirrorOf: kCGNullDirectDisplay)
+        }
+        virtualDisplayService.removeVirtualDisplay(id: mirror.id)
+        displayManager.refreshDisplays()
+        return physicalID
     }
 
     private func checkDisplayProtection() {

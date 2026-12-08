@@ -438,62 +438,125 @@ struct MenuBarView: View {
         case .displayModes:
             if let display = activeDisplay {
                 let grouped = appState.displayManager.uniqueResolutionModes(for: display)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(grouped.hidpi) { mode in
-                            let selected = display.currentMode?.width == mode.width
-                                && display.currentMode?.height == mode.height
-                                && display.currentMode?.isHiDPI == true
-                            let isNoNotch = appState.displayManager.isNoNotchVariant(mode, in: display)
-                            submenuOptionButton(
-                                label: mode.resolutionLabel,
-                                detail: isNoNotch ? "No Notch" : nil,
-                                isSelected: selected
-                            ) {
-                                appState.displayManager.applyDisplayMode(mode, for: display.id)
+                let includeNotch = appState.displayManager.isNotchAreaIncluded(for: display)
+                let hiDPIModes = filteredModesForNotchPreference(grouped.hidpi, includeNotch: includeNotch, in: display)
+                let loDPIModes = filteredModesForNotchPreference(grouped.lodpi, includeNotch: includeNotch, in: display)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    if display.hasNotch {
+                        toggleRow(
+                            title: "Include Notch Area",
+                            systemImage: "macbook",
+                            isOn: Binding(
+                                get: { appState.displayManager.isNotchAreaIncluded(for: display) },
+                                set: { appState.displayManager.setNotchAreaIncluded($0, for: display.id) }
+                            )
+                        )
+                        .padding(.horizontal, 6)
+                        Divider()
+                    } else if !display.isBuiltIn {
+                        let activeMirror = appState.activeHiDPIMirror(for: display.id)
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                            Text("Subpixel HiDPI")
+                                .font(.body)
+                            Spacer()
+                            if appState.isTogglingExternalHiDPI {
+                                ProgressView()
+                                    .controlSize(.small)
                             }
+                            Toggle("", isOn: Binding(
+                                get: { activeMirror != nil },
+                                set: { enabled in
+                                    if enabled {
+                                        Task {
+                                            if let virtualID = await appState.enableExternalHiDPI(for: display) {
+                                                selectedDisplayID = virtualID
+                                            }
+                                        }
+                                    } else if let activeMirror {
+                                        if let physicalID = appState.disableExternalHiDPI(for: activeMirror) {
+                                            selectedDisplayID = physicalID
+                                        }
+                                    }
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .disabled(appState.isTogglingExternalHiDPI)
                         }
+                        .padding(.horizontal, 6)
+                        Divider()
+                    }
 
-                        if !grouped.lodpi.isEmpty {
-                            Divider()
-                                .padding(.vertical, 4)
-                                .padding(.horizontal, 6)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if !hiDPIModes.isEmpty && !loDPIModes.isEmpty {
+                                Text("HiDPI")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.top, 2)
+                            }
 
-                            HoverMenuRow {
-                                withAnimation(.snappy(duration: 0.16)) {
-                                    showLowResModes.toggle()
-                                }
-                            } label: {
-                                HStack {
-                                    Text("Low Resolution")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                    Image(systemName: showLowResModes ? "chevron.down" : "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
+                            ForEach(hiDPIModes) { mode in
+                                let selected = display.currentMode?.width == mode.width
+                                    && display.currentMode?.height == mode.height
+                                    && display.currentMode?.isHiDPI == true
+                                submenuOptionButton(
+                                    label: mode.resolutionLabel,
+                                    isSelected: selected
+                                ) {
+                                    appState.displayManager.applyDisplayMode(mode, for: display.id)
                                 }
                             }
 
-                            if showLowResModes {
-                                ForEach(grouped.lodpi) { mode in
-                                    let selected = display.currentMode?.width == mode.width
-                                        && display.currentMode?.height == mode.height
-                                        && display.currentMode?.isHiDPI == false
-                                    let isNoNotch = appState.displayManager.isNoNotchVariant(mode, in: display)
-                                    submenuOptionButton(
-                                        label: mode.resolutionLabel,
-                                        detail: isNoNotch ? "No Notch · LoDPI" : "LoDPI",
-                                        isSelected: selected
-                                    ) {
-                                        appState.displayManager.applyDisplayMode(mode, for: display.id)
+                            if !loDPIModes.isEmpty {
+                                if !hiDPIModes.isEmpty {
+                                    Divider()
+                                        .padding(.vertical, 4)
+                                        .padding(.horizontal, 6)
+                                }
+
+                                HoverMenuRow {
+                                    withAnimation(.snappy(duration: 0.16)) {
+                                        showLowResModes.toggle()
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text("Low Resolution")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                        Spacer()
+                                        Image(systemName: showLowResModes ? "chevron.down" : "chevron.right")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+
+                                if showLowResModes || hiDPIModes.isEmpty {
+                                    ForEach(loDPIModes) { mode in
+                                        let selected = display.currentMode?.width == mode.width
+                                            && display.currentMode?.height == mode.height
+                                            && display.currentMode?.isHiDPI == false
+                                        submenuOptionButton(
+                                            label: mode.resolutionLabel,
+                                            detail: "LoDPI",
+                                            isSelected: selected
+                                        ) {
+                                            appState.displayManager.applyDisplayMode(mode, for: display.id)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    .frame(maxHeight: 260)
                 }
-                .frame(height: 230)
             }
 
         case .rotation:
@@ -693,6 +756,24 @@ struct MenuBarView: View {
                 .font(.subheadline)
             }
             .padding(.horizontal, 6)
+        }
+    }
+
+    private func filteredModesForNotchPreference(
+        _ modes: [DisplayModeDescriptor],
+        includeNotch: Bool,
+        in display: DisplayInfo
+    ) -> [DisplayModeDescriptor] {
+        guard display.hasNotch else { return modes }
+        let heightsByWidth = Dictionary(grouping: modes, by: \.width).mapValues { $0.map(\.height) }
+        return modes.filter { mode in
+            guard let heights = heightsByWidth[mode.width],
+                  let maxH = heights.max(),
+                  let minH = heights.min(),
+                  maxH != minH else {
+                return true
+            }
+            return includeNotch ? mode.height == maxH : mode.height == minH
         }
     }
 

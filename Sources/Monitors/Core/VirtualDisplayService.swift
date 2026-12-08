@@ -36,6 +36,34 @@ final class VirtualDisplayService {
         NSClassFromString("CGVirtualDisplayMode") != nil
     }
 
+    func scaledHiDPIResolutions(forPhysicalWidth physicalW: Int, physicalHeight physicalH: Int) -> [(width: Int, height: Int)] {
+        guard physicalW > 0, physicalH > 0 else { return [] }
+        let aspect = Double(physicalH) / Double(physicalW)
+        let maxLogicalW = min(physicalW, 3840)
+
+        var widths: [Int] = [
+            physicalW,
+            Int((Double(physicalW) * 0.875).rounded()),
+            Int((Double(physicalW) * 0.8).rounded()),
+            Int((Double(physicalW) * 0.75).rounded()),
+            Int((Double(physicalW) * (2.0 / 3.0)).rounded()),
+            Int((Double(physicalW) * 0.5625).rounded()),
+            physicalW / 2
+        ]
+        let standardWidths = [2560, 2304, 2048, 1920, 1680, 1600, 1440, 1280]
+        widths.append(contentsOf: standardWidths)
+
+        var seen = Set<Int>()
+        var results: [(width: Int, height: Int)] = []
+        for rawW in widths {
+            let w = rawW & ~1
+            guard w >= 960, w <= maxLogicalW, seen.insert(w).inserted else { continue }
+            let h = max(2, Int((Double(w) * aspect).rounded()) & ~1)
+            results.append((w, h))
+        }
+        return results.sorted { $0.width > $1.width }
+    }
+
     @discardableResult
     func createVirtualDisplay(
         name: String,
@@ -43,7 +71,9 @@ final class VirtualDisplayService {
         height: Int,
         refreshRate: Double = 60.0,
         hiDPI: Bool = true,
-        mirroredToDisplayID: CGDirectDisplayID? = nil
+        mirroredToDisplayID: CGDirectDisplayID? = nil,
+        sizeInMillimeters: CGSize? = nil,
+        extraHiDPIModes: [(width: Int, height: Int)] = []
     ) -> VirtualDisplayConfig? {
         guard let descCls = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
               let settingsCls = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type,
@@ -52,14 +82,32 @@ final class VirtualDisplayService {
             return nil
         }
 
-        let pixelWidth = hiDPI ? width * 2 : width
-        let pixelHeight = hiDPI ? height * 2 : height
+        let maxLogicalW = hiDPI ? max(width, extraHiDPIModes.map(\.width).max() ?? width) : width
+        let maxLogicalH = hiDPI ? max(height, extraHiDPIModes.map(\.height).max() ?? height) : height
+        let pixelWidth: Int
+        let pixelHeight: Int
+        if hiDPI {
+            pixelWidth = min(maxLogicalW * 2, 7680) & ~1
+            let aspect = Double(maxLogicalH) / Double(max(1, maxLogicalW))
+            pixelHeight = max(2, Int((Double(pixelWidth) * aspect).rounded()) & ~1)
+        } else {
+            pixelWidth = width
+            pixelHeight = height
+        }
+
+        let physicalMM: NSSize
+        if let sizeInMillimeters, sizeInMillimeters.width > 0, sizeInMillimeters.height > 0 {
+            physicalMM = NSSize(width: sizeInMillimeters.width, height: sizeInMillimeters.height)
+        } else {
+            let aspect = Double(height) / Double(max(1, width))
+            physicalMM = NSSize(width: 597, height: (597.0 * aspect).rounded())
+        }
 
         let descriptor = descCls.init()
         descriptor.setValue(name, forKey: "name")
         descriptor.setValue(UInt32(pixelWidth), forKey: "maxPixelsWide")
         descriptor.setValue(UInt32(pixelHeight), forKey: "maxPixelsHigh")
-        descriptor.setValue(NSValue(size: NSSize(width: 597, height: 336)), forKey: "sizeInMillimeters")
+        descriptor.setValue(physicalMM, forKey: "sizeInMillimeters")
         descriptor.setValue(UInt32(0x1234), forKey: "vendorID")
         descriptor.setValue(UInt32(0x5678), forKey: "productID")
         descriptor.setValue(UInt32.random(in: 1000...99999), forKey: "serialNum")
@@ -73,15 +121,31 @@ final class VirtualDisplayService {
         let initMode = unsafeBitCast(modeImp, to: ModeInitFn.self)
 
         var modes: [AnyObject] = []
-        if let nativeMode = (class_createInstance(modeCls, 0) as? NSObject).flatMap({
-            initMode($0, modeInitSel, UInt(pixelWidth), UInt(pixelHeight), refreshRate)
-        }) {
-            modes.append(nativeMode)
+        let effectiveHz = refreshRate >= 30.0 ? refreshRate : 60.0
+        var addedSizes = Set<String>()
+
+        func appendMode(w: Int, h: Int, hz: Double) {
+            let key = "\(w)x\(h)@\(Int(hz.rounded()))"
+            guard addedSizes.insert(key).inserted else { return }
+            if let mode = (class_createInstance(modeCls, 0) as? NSObject).flatMap({
+                initMode($0, modeInitSel, UInt(w), UInt(h), hz)
+            }) {
+                modes.append(mode)
+            }
         }
-        if hiDPI, let logicalMode = (class_createInstance(modeCls, 0) as? NSObject).flatMap({
-            initMode($0, modeInitSel, UInt(width), UInt(height), refreshRate)
-        }) {
-            modes.append(logicalMode)
+
+        appendMode(w: pixelWidth, h: pixelHeight, hz: effectiveHz)
+        if abs(effectiveHz - 60.0) > 0.5 {
+            appendMode(w: pixelWidth, h: pixelHeight, hz: 60.0)
+        }
+        if hiDPI {
+            for candidate in [(width, height)] + extraHiDPIModes {
+                guard candidate.width * 2 <= pixelWidth, candidate.height * 2 <= pixelHeight else { continue }
+                appendMode(w: candidate.width, h: candidate.height, hz: effectiveHz)
+                if abs(effectiveHz - 60.0) > 0.5 {
+                    appendMode(w: candidate.width, h: candidate.height, hz: 60.0)
+                }
+            }
         }
         guard !modes.isEmpty else { return nil }
 

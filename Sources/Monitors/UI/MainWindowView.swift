@@ -10,7 +10,6 @@ struct MainWindowView: View {
     @State private var showAllResolutions = false
     @State private var virtualHiDPIPresetWidth = 1920
     @State private var virtualHiDPIPresetHeight = 1080
-    @State private var isEnablingHiDPI = false
     @State private var openAtLogin = (SMAppService.mainApp.status == .enabled)
 
     // Virtual Screen creation state
@@ -260,82 +259,72 @@ struct MainWindowView: View {
 
             if !display.isBuiltIn {
                 Section {
-                    let activeMirror = appState.virtualDisplayService.activeDisplays.first {
-                        $0.mirroredToDisplayID == display.id || $0.displayID == display.id
-                    }
-                    if let activeMirror {
-                        LabeledContent("Virtual HiDPI Active") {
+                    if let activeMirror = appState.activeHiDPIMirror(for: display.id) {
+                        LabeledContent("Subpixel HiDPI Active") {
                             HStack(spacing: 10) {
                                 Text("\(activeMirror.width)×\(activeMirror.height) HiDPI")
                                     .foregroundStyle(.secondary)
                                 Button("Disable") {
-                                    let physicalID = activeMirror.mirroredToDisplayID
-                                    if let physicalID {
-                                        appState.displayManager.setMirror(displayID: physicalID, mirrorOf: kCGNullDirectDisplay)
-                                    }
-                                    appState.virtualDisplayService.removeVirtualDisplay(id: activeMirror.id)
-                                    appState.displayManager.refreshDisplays()
-                                    if let physicalID {
+                                    if let physicalID = appState.disableExternalHiDPI(for: activeMirror) {
                                         selectedDisplayID = physicalID
                                     }
                                 }
                             }
                         }
                     } else {
+                        let native = appState.nativePixelDimensions(for: display)
+                        let presets = appState.virtualDisplayService.scaledHiDPIResolutions(
+                            forPhysicalWidth: native.width,
+                            physicalHeight: native.height
+                        )
+                        let activePreset = presets.first(where: { $0.width == virtualHiDPIPresetWidth }) ?? presets.first
+
                         LabeledContent("Target HiDPI Scale") {
                             HStack(spacing: 10) {
                                 Picker("HiDPI Scale", selection: $virtualHiDPIPresetWidth) {
-                                    Text("1600 × 900 HiDPI").tag(1600)
-                                    Text("1920 × 1080 HiDPI").tag(1920)
-                                    Text("2560 × 1440 HiDPI").tag(2560)
-                                }
-                                .labelsHidden()
-                                .frame(width: 185)
-                                .onChange(of: virtualHiDPIPresetWidth) { _, newW in
-                                    virtualHiDPIPresetHeight = (newW * 9) / 16
-                                }
-
-                                Button(isEnablingHiDPI ? "Enabling…" : "Enable HiDPI") {
-                                    guard !isEnablingHiDPI,
-                                          !appState.virtualDisplayService.activeDisplays.contains(where: {
-                                              $0.mirroredToDisplayID == display.id || $0.displayID == display.id
-                                          }) else { return }
-                                    isEnablingHiDPI = true
-                                    if let virtual = appState.virtualDisplayService.createVirtualDisplay(
-                                        name: "\(display.name) HiDPI",
-                                        width: virtualHiDPIPresetWidth,
-                                        height: virtualHiDPIPresetHeight,
-                                        hiDPI: true,
-                                        mirroredToDisplayID: display.id
-                                    ) {
-                                        Task { @MainActor in
-                                            defer { isEnablingHiDPI = false }
-                                            for _ in 0..<40 {
-                                                if CGDisplayIsOnline(virtual.displayID) != 0 { break }
-                                                try? await Task.sleep(for: .milliseconds(50))
-                                            }
-                                            if appState.displayManager.setMirror(displayID: display.id, mirrorOf: virtual.displayID) {
-                                                selectedDisplayID = virtual.displayID
-                                            } else {
-                                                appState.virtualDisplayService.removeVirtualDisplay(id: virtual.id)
-                                                appState.displayManager.refreshDisplays()
-                                            }
-                                            try? await Task.sleep(for: .milliseconds(150))
-                                            NSApp.activate(ignoringOtherApps: true)
-                                        }
-                                    } else {
-                                        isEnablingHiDPI = false
+                                    ForEach(presets, id: \.width) { preset in
+                                        Text("\(preset.width) × \(preset.height) HiDPI")
+                                            .tag(preset.width)
                                     }
                                 }
-                                .disabled(isEnablingHiDPI)
+                                .labelsHidden()
+                                .frame(width: 195)
+                                .onAppear {
+                                    if let activePreset {
+                                        virtualHiDPIPresetWidth = activePreset.width
+                                        virtualHiDPIPresetHeight = activePreset.height
+                                    }
+                                }
+                                .onChange(of: virtualHiDPIPresetWidth) { _, newW in
+                                    if let match = presets.first(where: { $0.width == newW }) {
+                                        virtualHiDPIPresetHeight = match.height
+                                    }
+                                }
+
+                                Button(appState.isTogglingExternalHiDPI ? "Enabling…" : "Enable HiDPI") {
+                                    let targetW = activePreset?.width ?? virtualHiDPIPresetWidth
+                                    let targetH = activePreset?.height ?? virtualHiDPIPresetHeight
+                                    Task {
+                                        if let virtualID = await appState.enableExternalHiDPI(
+                                            for: display,
+                                            targetWidth: targetW,
+                                            targetHeight: targetH
+                                        ) {
+                                            selectedDisplayID = virtualID
+                                        }
+                                        try? await Task.sleep(for: .milliseconds(150))
+                                        NSApp.activate(ignoringOtherApps: true)
+                                    }
+                                }
+                                .disabled(appState.isTogglingExternalHiDPI)
                                 .buttonStyle(.borderedProminent)
                             }
                         }
                     }
                 } header: {
-                    Text("External HiDPI Scaling")
+                    Text("External Subpixel HiDPI")
                 } footer: {
-                    Text("Creates a 2× Retina virtual framebuffer and mirrors it onto this external monitor for crisp HiDPI text when macOS hides native HiDPI modes.")
+                    Text("Creates a 2× Retina virtual framebuffer with aspect-matched fractional HiDPI modes and mirrors it onto this external monitor.")
                 }
             }
 
