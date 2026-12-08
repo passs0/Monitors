@@ -52,10 +52,13 @@ elif [ -f "$ROOT_DIR/assets/icon_mac.png" ]; then
 fi
 
 SIGN_IDENTITY="${CODESIGN_IDENTITY:-Monitors Code Signing}"
-if security find-identity -v -p codesigning | grep -q "$SIGN_IDENTITY"; then
-    codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+if security find-identity -p codesigning | grep -q "$SIGN_IDENTITY"; then
+    codesign --force --deep --timestamp=none --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+    echo "Signed $APP_BUNDLE with $SIGN_IDENTITY"
 else
+    echo "WARNING: Identity '$SIGN_IDENTITY' not found; falling back to ad-hoc signing"
     codesign --force --sign - "$APP_BUNDLE"
 fi
+codesign -dv "$APP_BUNDLE" 2>&1 | grep -E "Authority|Signature|Identifier" || true
 
 echo "Built $APP_BUNDLE"

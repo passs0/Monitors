@@ -36,13 +36,19 @@ jobs:
           KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
           KEYCHAIN_PASS="$(openssl rand -hex 16)"
           echo "$CODESIGN_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          openssl pkcs12 -in "$RUNNER_TEMP/cert.p12" -clcerts -nokeys -out "$RUNNER_TEMP/cert.crt" -passin "pass:$CODESIGN_PASSWORD" 2>/dev/null \
+            || openssl pkcs12 -legacy -in "$RUNNER_TEMP/cert.p12" -clcerts -nokeys -out "$RUNNER_TEMP/cert.crt" -passin "pass:$CODESIGN_PASSWORD" 2>/dev/null \
+            || true
           security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
           security import "$RUNNER_TEMP/cert.p12" -P "$CODESIGN_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          if [ -s "$RUNNER_TEMP/cert.crt" ]; then
+            sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.crt" || true
+          fi
           security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychain -d user | tr -d '"')
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          rm -f "$RUNNER_TEMP/cert.p12"
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/cert.crt"
 
       - name: Build Monitors.app
         run: |
