@@ -20,6 +20,7 @@ struct MenuBarView: View {
     @State private var activeSubmenu: Submenu?
     @State private var selectedDisplayID: CGDirectDisplayID?
     @State private var draftResolutionIndices: [CGDirectDisplayID: Int] = [:]
+    @State private var showLowResModes = false
 
     private var activeDisplay: DisplayInfo? {
         appState.displayManager.displays.first(where: { $0.id == selectedDisplayID })
@@ -128,22 +129,6 @@ struct MenuBarView: View {
 
                         Spacer()
 
-                        if appState.displayManager.hasNotchVariants(for: display) && !isDisconnected {
-                            Button {
-                                let included = appState.displayManager.isNotchAreaIncluded(for: display)
-                                appState.displayManager.setNotchAreaIncluded(!included, for: display.id)
-                            } label: {
-                                Image(systemName: appState.displayManager.isNotchAreaIncluded(for: display)
-                                      ? "rectangle.topthird.inset.filled"
-                                      : "rectangle")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Toggle Notch Area")
-                            .accessibilityLabel("Include Notch Area")
-                            .accessibilityValue(appState.displayManager.isNotchAreaIncluded(for: display) ? "On" : "Off")
-                        }
                         if isDisconnected {
                             Text("Off")
                                 .font(.subheadline)
@@ -412,33 +397,63 @@ struct MenuBarView: View {
 
         case .displayModes:
             if let display = activeDisplay {
-                VStack(alignment: .leading, spacing: 6) {
-                    if appState.displayManager.hasNotchVariants(for: display) {
-                        Toggle("Include Notch Area", isOn: Binding(
-                            get: { appState.displayManager.isNotchAreaIncluded(for: display) },
-                            set: { appState.displayManager.setNotchAreaIncluded($0, for: display.id) }
-                        ))
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .font(.body)
-                        .padding(.horizontal, 6)
-                        Divider()
-                    }
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(appState.displayManager.uniqueLogicalModes(for: display).reversed()) { mode in
-                                let selected = display.currentMode?.width == mode.width && display.currentMode?.height == mode.height
-                                submenuOptionButton(
-                                    label: mode.isHiDPI ? "\(mode.resolutionLabel) · HiDPI" : mode.resolutionLabel,
-                                    isSelected: selected
-                                ) {
-                                    appState.displayManager.applyDisplayMode(mode, for: display.id)
+                let grouped = appState.displayManager.uniqueResolutionModes(for: display)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(grouped.hidpi) { mode in
+                            let selected = display.currentMode?.width == mode.width
+                                && display.currentMode?.height == mode.height
+                                && display.currentMode?.isHiDPI == true
+                            let isNoNotch = appState.displayManager.isNoNotchVariant(mode, in: display)
+                            submenuOptionButton(
+                                label: mode.resolutionLabel,
+                                detail: isNoNotch ? "No Notch" : nil,
+                                isSelected: selected
+                            ) {
+                                appState.displayManager.applyDisplayMode(mode, for: display.id)
+                            }
+                        }
+
+                        if !grouped.lodpi.isEmpty {
+                            Divider()
+                                .padding(.vertical, 4)
+                                .padding(.horizontal, 6)
+
+                            HoverMenuRow {
+                                withAnimation(.snappy(duration: 0.16)) {
+                                    showLowResModes.toggle()
+                                }
+                            } label: {
+                                HStack {
+                                    Text("Low Resolution")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Image(systemName: showLowResModes ? "chevron.down" : "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+
+                            if showLowResModes {
+                                ForEach(grouped.lodpi) { mode in
+                                    let selected = display.currentMode?.width == mode.width
+                                        && display.currentMode?.height == mode.height
+                                        && display.currentMode?.isHiDPI == false
+                                    let isNoNotch = appState.displayManager.isNoNotchVariant(mode, in: display)
+                                    submenuOptionButton(
+                                        label: mode.resolutionLabel,
+                                        detail: isNoNotch ? "No Notch · LoDPI" : "LoDPI",
+                                        isSelected: selected
+                                    ) {
+                                        appState.displayManager.applyDisplayMode(mode, for: display.id)
+                                    }
                                 }
                             }
                         }
                     }
-                    .frame(height: 220)
                 }
+                .frame(height: 230)
             }
 
         case .rotation:
@@ -637,7 +652,12 @@ struct MenuBarView: View {
         }
     }
 
-    private func submenuOptionButton(label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func submenuOptionButton(
+        label: String,
+        detail: String? = nil,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
         HoverMenuRow(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark")
@@ -649,6 +669,11 @@ struct MenuBarView: View {
                     .font(.body)
                     .lineLimit(1)
                 Spacer()
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

@@ -208,20 +208,23 @@ struct MainWindowView: View {
 
                 Toggle("Show all resolutions", isOn: $showAllResolutions)
 
-                if appState.displayManager.hasNotchVariants(for: display) {
-                    Toggle("Include Notch Area", isOn: Binding(
-                        get: { appState.displayManager.isNotchAreaIncluded(for: display) },
-                        set: { appState.displayManager.setNotchAreaIncluded($0, for: display.id) }
-                    ))
-                }
-
+                let allUnique = appState.displayManager.uniqueResolutionModes(for: display)
+                let combinedModes = allUnique.hidpi + allUnique.lodpi
                 if showAllResolutions, let current = display.currentMode {
+                    let selectedMode = combinedModes.first(where: {
+                        $0.width == current.width && $0.height == current.height && $0.isHiDPI == current.isHiDPI
+                    }) ?? current
                     Picker("Resolution", selection: Binding(
-                        get: { current },
+                        get: { selectedMode },
                         set: { appState.displayManager.applyDisplayMode($0, for: display.id) }
                     )) {
-                        ForEach(display.availableModes) { mode in
-                            Text(mode.detailLabel).tag(mode)
+                        ForEach(combinedModes) { mode in
+                            let suffix = [
+                                appState.displayManager.isNoNotchVariant(mode, in: display) ? "No Notch" : nil,
+                                mode.isHiDPI ? nil : "LoDPI"
+                            ].compactMap { $0 }.joined(separator: " · ")
+                            Text(suffix.isEmpty ? mode.resolutionLabel : "\(mode.resolutionLabel) (\(suffix))")
+                                .tag(mode)
                         }
                     }
                 }

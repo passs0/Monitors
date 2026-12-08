@@ -408,6 +408,47 @@ final class DisplayManager {
         return byWidth.values.sorted { $0.width < $1.width }
     }
 
+    func uniqueResolutionModes(for display: DisplayInfo) -> (hidpi: [DisplayModeDescriptor], lodpi: [DisplayModeDescriptor]) {
+        let preferredHz = display.currentMode?.refreshRate ?? 0
+        struct ModeKey: Hashable {
+            let width: Int
+            let height: Int
+            let isHiDPI: Bool
+        }
+        var bestByKey: [ModeKey: DisplayModeDescriptor] = [:]
+        for mode in display.availableModes {
+            let key = ModeKey(width: mode.width, height: mode.height, isHiDPI: mode.isHiDPI)
+            if let existing = bestByKey[key] {
+                if preferredHz > 0 {
+                    let existingDiff = abs(existing.refreshRate - preferredHz)
+                    let newDiff = abs(mode.refreshRate - preferredHz)
+                    if newDiff < existingDiff {
+                        bestByKey[key] = mode
+                    }
+                } else if mode.refreshRate > existing.refreshRate {
+                    bestByKey[key] = mode
+                }
+            } else {
+                bestByKey[key] = mode
+            }
+        }
+        let sorted = bestByKey.values.sorted { lhs, rhs in
+            if lhs.width != rhs.width { return lhs.width > rhs.width }
+            return lhs.height > rhs.height
+        }
+        return (
+            hidpi: sorted.filter(\.isHiDPI),
+            lodpi: sorted.filter { !$0.isHiDPI }
+        )
+    }
+
+    func isNoNotchVariant(_ mode: DisplayModeDescriptor, in display: DisplayInfo) -> Bool {
+        guard display.isBuiltIn, display.hasNotch else { return false }
+        return display.availableModes.contains {
+            $0.width == mode.width && $0.isHiDPI == mode.isHiDPI && $0.height > mode.height
+        }
+    }
+
     func hasNotchVariants(for display: DisplayInfo) -> Bool {
         guard display.isBuiltIn, let current = display.currentMode else { return false }
         let heights = Set(display.availableModes.filter { $0.width == current.width }.map(\.height))
