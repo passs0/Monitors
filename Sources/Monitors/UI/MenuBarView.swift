@@ -15,8 +15,9 @@ struct MenuBarView: View {
     }
 
     @Bindable var appState: AppState
-    var onDismiss: () -> Void = {}
     var onOpenSettings: () -> Void = {}
+    var onCheckUpdates: () -> Void = {}
+    var onQuit: () -> Void = {}
     @State private var activeSubmenu: Submenu?
     @State private var selectedDisplayID: CGDirectDisplayID?
     @State private var draftResolutionIndices: [CGDirectDisplayID: Int] = [:]
@@ -41,16 +42,19 @@ struct MenuBarView: View {
                 automationTogglesSection
                 Divider()
                 submenusSection
+                Divider()
+                footerSection
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(10)
         .frame(width: 330)
         .fixedSize(horizontal: false, vertical: true)
-        .background(.clear)
         .onAppear {
             selectedDisplayID = appState.displayManager.displayUnderCursor()?.id
                 ?? appState.displayManager.displays.first?.id
+        }
+        .onDisappear {
+            activeSubmenu = nil
         }
     }
 
@@ -347,6 +351,40 @@ struct MenuBarView: View {
                 badge: "",
                 systemImage: "slider.horizontal.3"
             )
+        }
+    }
+
+    private var footerSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            footerRow(title: "Display Settings…", systemImage: "gearshape", shortcut: "⌘,", action: onOpenSettings)
+            footerRow(title: "Check for Updates…", systemImage: "arrow.triangle.2.circlepath", action: onCheckUpdates)
+            Divider()
+                .padding(.vertical, 4)
+            footerRow(title: "Quit Monitors", systemImage: "power", shortcut: "⌘Q", action: onQuit)
+        }
+    }
+
+    private func footerRow(
+        title: String,
+        systemImage: String,
+        shortcut: String? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        HoverMenuRow(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                Text(title)
+                    .font(.body)
+                Spacer()
+                if let shortcut {
+                    Text(shortcut)
+                        .font(.subheadline)
+                        .foregroundStyle(.tertiary)
+                }
+            }
         }
     }
 
