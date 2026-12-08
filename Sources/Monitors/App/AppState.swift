@@ -178,7 +178,8 @@ final class AppState {
     }
 
     func tickAmbientServices() {
-        guard let lux = ambientLightService.sampleLux() else { return }
+        guard settings.ambientDimmingEnabled || settings.autoAppearanceEnabled,
+              let lux = ambientLightService.sampleLux() else { return }
 
         if settings.ambientDimmingEnabled {
             let target = ambientLightService.targetBrightness(

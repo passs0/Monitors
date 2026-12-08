@@ -57,6 +57,7 @@ struct MainWindowView: View {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
                     .keyboardShortcut("r", modifiers: .command)
+                    .help("Refresh Displays (⌘R)")
                 }
             }
         }
@@ -399,6 +400,8 @@ struct MainWindowView: View {
                                     .foregroundStyle(display.isMuted ? .red : .secondary)
                             }
                             .buttonStyle(.plain)
+                            .help(display.isMuted ? "Unmute \(display.name)" : "Mute \(display.name)")
+                            .accessibilityLabel(display.isMuted ? "Unmute \(display.name)" : "Mute \(display.name)")
 
                             Slider(
                                 value: Binding(
@@ -616,6 +619,8 @@ struct MainWindowView: View {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
+                                .help("Remove Virtual Display")
+                                .accessibilityLabel("Remove \(vDisplay.name)")
                             }
                         }
                     }

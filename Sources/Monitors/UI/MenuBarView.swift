@@ -590,6 +590,8 @@ struct MenuBarView: View {
                         HStack {
                             Text("\(vDisplay.name) (\(vDisplay.width)×\(vDisplay.height))")
                                 .font(.subheadline)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                             Spacer()
                             Button(role: .destructive) {
                                 if let mirrorTarget = vDisplay.mirroredToDisplayID {
@@ -602,6 +604,8 @@ struct MenuBarView: View {
                                     .font(.subheadline)
                             }
                             .buttonStyle(.borderless)
+                            .help("Remove Virtual Display")
+                            .accessibilityLabel("Remove \(vDisplay.name)")
                         }
                         .padding(.horizontal, 6)
                     }

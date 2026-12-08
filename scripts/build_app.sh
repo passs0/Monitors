@@ -12,7 +12,7 @@ swift build -c release \
     -Xswiftc -Osize \
     -Xlinker -dead_strip
 
-BIN_PATH="$(swift build -c release --show-bin-path)/${BIN_NAME}"
+BIN_PATH="$(swift build -c release -Xswiftc -Osize -Xlinker -dead_strip --show-bin-path)/${BIN_NAME}"
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
@@ -25,6 +25,7 @@ if [ -d "$ROOT_DIR/Resources/AppIcon.icon" ] && xcrun --find actool >/dev/null 2
     xcrun actool "$ROOT_DIR/Resources/AppIcon.icon" \
         --compile "$APP_BUNDLE/Contents/Resources" \
         --app-icon AppIcon \
+        --compress-pngs \
         --include-all-app-icons \
         --enable-on-demand-resources NO \
         --development-region en \

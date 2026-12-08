@@ -49,10 +49,10 @@ final class StreamManager: NSObject {
 
     var targetFPS: Int = 60
     var filterSettings = StreamFilterSettings() {
-        didSet { filterProcessor.updateSettings(filterSettings) }
+        didSet { filterProcessor?.updateSettings(filterSettings) }
     }
 
-    private let filterProcessor = VideoFilterProcessor()
+    @ObservationIgnored nonisolated(unsafe) private var filterProcessor: VideoFilterProcessor?
     private let videoQueue = DispatchQueue(label: "com.monitors.stream", qos: .userInteractive)
 
     private var stream: SCStream?
@@ -122,6 +122,11 @@ final class StreamManager: NSObject {
 
     func startStreaming(target: ShareableTarget, fullscreenOnDisplayID: CGDirectDisplayID? = nil) async {
         await stopStreaming()
+        if filterProcessor == nil {
+            let processor = VideoFilterProcessor()
+            processor.updateSettings(filterSettings)
+            filterProcessor = processor
+        }
 
         let filter: SCContentFilter
         switch target.kind {
@@ -184,7 +189,7 @@ final class StreamManager: NSObject {
     func loadLUT(from url: URL) {
         do {
             let parsed = try LUTParser.parse(url: url)
-            filterProcessor.setLUT(parsed)
+            ensureFilterProcessor().setLUT(parsed)
             activeLUTName = parsed.name
             lastError = nil
         } catch {
@@ -193,8 +198,18 @@ final class StreamManager: NSObject {
     }
 
     func clearLUT() {
-        filterProcessor.setLUT(nil)
+        filterProcessor?.setLUT(nil)
         activeLUTName = nil
+    }
+
+    private func ensureFilterProcessor() -> VideoFilterProcessor {
+        if let existing = filterProcessor {
+            return existing
+        }
+        let processor = VideoFilterProcessor()
+        processor.updateSettings(filterSettings)
+        filterProcessor = processor
+        return processor
     }
 }
 
@@ -209,7 +224,7 @@ extension StreamManager: SCStreamOutput {
               let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
             return
         }
-        filterProcessor.render(pixelBuffer: pixelBuffer, into: layer)
+        filterProcessor?.render(pixelBuffer: pixelBuffer, into: layer)
     }
 }
 
