@@ -165,6 +165,7 @@ struct MenuBarView: View {
                             in: 0.05...1.0
                         )
                         .controlSize(.small)
+                        .tint(.accentColor)
                         .disabled(isDisconnected)
                         Text("\(Int((display.brightness * 100).rounded()))%")
                             .font(.subheadline.monospacedDigit())
@@ -230,6 +231,7 @@ struct MenuBarView: View {
                                 in: 0...100
                             )
                             .controlSize(.small)
+                            .tint(.accentColor)
                             .disabled(display.isMuted)
 
                             Text("\(display.ddcVolume)%")
@@ -691,6 +693,7 @@ struct MenuBarView: View {
                 .frame(width: 82, alignment: .leading)
             Slider(value: value, in: range)
                 .controlSize(.small)
+                .tint(.accentColor)
             Text(formatted)
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)

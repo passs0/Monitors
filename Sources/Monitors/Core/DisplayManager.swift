@@ -22,7 +22,8 @@ final class DisplayManager {
     private let getDisplayListFn: GetDisplayListFn?
 
     @ObservationIgnored nonisolated(unsafe) private var callbackRegistered = false
-    @ObservationIgnored private var refreshWorkItem: DispatchWorkItem?
+    @ObservationIgnored nonisolated(unsafe) private var screenParamsObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var refreshWorkItem: DispatchWorkItem?
     @ObservationIgnored private var togglingDisplayIDs: Set<CGDirectDisplayID> = []
 
     init() {
@@ -37,6 +38,10 @@ final class DisplayManager {
     }
 
     deinit {
+        refreshWorkItem?.cancel()
+        if let screenParamsObserver {
+            NotificationCenter.default.removeObserver(screenParamsObserver)
+        }
         if callbackRegistered {
             let selfPtr = Unmanaged.passUnretained(self).toOpaque()
             CGDisplayRemoveReconfigurationCallback(Self.reconfigurationCallback, selfPtr)
@@ -592,7 +597,7 @@ final class DisplayManager {
         if CGDisplayRegisterReconfigurationCallback(Self.reconfigurationCallback, selfPtr) == .success {
             callbackRegistered = true
         }
-        NotificationCenter.default.addObserver(
+        screenParamsObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main

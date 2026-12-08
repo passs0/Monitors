@@ -136,6 +136,7 @@ private final class MetalContainerView: NSView {
         self.metalLayer.pixelFormat = .bgra8Unorm
         self.metalLayer.framebufferOnly = false
         self.metalLayer.cornerRadius = cornerRadius
+        self.metalLayer.cornerCurve = .continuous
         self.metalLayer.masksToBounds = cornerRadius > 0
         self.metalLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
         self.layer = self.metalLayer

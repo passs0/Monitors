@@ -22,6 +22,8 @@ final class AppearanceService {
     private let setAppearanceFn: SetAppearanceFn?
 
     private var pendingSince: Date?
+    private var lastSwitchDate: Date?
+    private let minimumSwitchCooldown: TimeInterval = 30.0
 
     init() {
         let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
@@ -47,6 +49,7 @@ final class AppearanceService {
         currentAppearance = appearance
         pendingTarget = nil
         pendingSince = nil
+        lastSwitchDate = Date()
     }
 
     func evaluate(
@@ -56,6 +59,9 @@ final class AppearanceService {
         debounceSeconds: Double,
         now: Date = Date()
     ) {
+        if let lastSwitchDate, now.timeIntervalSince(lastSwitchDate) < minimumSwitchCooldown {
+            return
+        }
         refreshCurrentAppearance()
 
         let halfBand = max(1.0, hysteresisLux / 2.0)

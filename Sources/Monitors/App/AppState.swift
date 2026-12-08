@@ -124,6 +124,7 @@ final class AppState {
 
     private func tickBrightnessSync() {
         guard settings.syncBrightnessWithBuiltIn,
+              !settings.ambientDimmingEnabled,
               let builtIn = displayManager.displays.first(where: { $0.isBuiltIn }),
               let current = displayManager.brightnessController.getBuiltInBrightness(displayID: builtIn.id) else {
             lastBuiltInBrightness = nil

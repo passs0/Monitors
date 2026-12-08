@@ -121,7 +121,7 @@ struct ArrangementCanvasView: View {
                 )
 
             if display.isMain {
-                RoundedRectangle(cornerRadius: 1)
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
                     .fill(.white.opacity(0.9))
                     .frame(width: tileWidth - 8, height: 4)
                     .padding(.top, 3)
@@ -133,7 +133,7 @@ struct ArrangementCanvasView: View {
                     .font(.caption2.weight(.semibold))
                     .lineLimit(1)
                 Text("\(Int(display.bounds.width))×\(Int(display.bounds.height))")
-                    .font(.system(size: 9).monospacedDigit())
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
