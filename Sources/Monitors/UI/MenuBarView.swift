@@ -61,7 +61,7 @@ struct MenuBarView: View {
     private var headerSection: some View {
         HStack(alignment: .firstTextBaseline) {
             Text("Displays")
-                .font(.headline)
+                .font(.body.weight(.semibold))
             Spacer()
             if appState.ambientLightService.sensorAvailable {
                 Text("\(Int(appState.ambientLightService.smoothedLux.rounded())) lx")
@@ -94,7 +94,7 @@ struct MenuBarView: View {
             Spacer()
 
             Text(submenu.rawValue)
-                .font(.headline)
+                .font(.body.weight(.semibold))
         }
         .padding(.horizontal, 6)
     }
