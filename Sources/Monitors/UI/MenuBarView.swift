@@ -21,7 +21,6 @@ struct MenuBarView: View {
     @State private var activeSubmenu: Submenu?
     @State private var selectedDisplayID: CGDirectDisplayID?
     @State private var draftResolutionIndices: [CGDirectDisplayID: Int] = [:]
-    @State private var showLowResModes = false
 
     private var activeDisplay: DisplayInfo? {
         appState.displayManager.displays.first(where: { $0.id == selectedDisplayID })
@@ -438,23 +437,10 @@ struct MenuBarView: View {
         case .displayModes:
             if let display = activeDisplay {
                 let grouped = appState.displayManager.uniqueResolutionModes(for: display)
-                let includeNotch = appState.displayManager.isNotchAreaIncluded(for: display)
-                let hiDPIModes = filteredModesForNotchPreference(grouped.hidpi, includeNotch: includeNotch, in: display)
-                let loDPIModes = filteredModesForNotchPreference(grouped.lodpi, includeNotch: includeNotch, in: display)
+                let allModes = grouped.hidpi + grouped.lodpi
 
                 VStack(alignment: .leading, spacing: 6) {
-                    if display.hasNotch {
-                        toggleRow(
-                            title: "Include Notch Area",
-                            systemImage: "macbook",
-                            isOn: Binding(
-                                get: { appState.displayManager.isNotchAreaIncluded(for: display) },
-                                set: { appState.displayManager.setNotchAreaIncluded($0, for: display.id) }
-                            )
-                        )
-                        .padding(.horizontal, 6)
-                        Divider()
-                    } else if !display.isBuiltIn {
+                    if !display.isBuiltIn {
                         let activeMirror = appState.activeHiDPIMirror(for: display.id)
                         HStack(spacing: 8) {
                             Image(systemName: "sparkles")
@@ -495,60 +481,33 @@ struct MenuBarView: View {
 
                     ScrollView {
                         VStack(alignment: .leading, spacing: 2) {
-                            if !hiDPIModes.isEmpty && !loDPIModes.isEmpty {
-                                Text("HiDPI")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.top, 2)
-                            }
-
-                            ForEach(hiDPIModes) { mode in
+                            ForEach(allModes) { mode in
                                 let selected = display.currentMode?.width == mode.width
                                     && display.currentMode?.height == mode.height
-                                    && display.currentMode?.isHiDPI == true
-                                submenuOptionButton(
-                                    label: mode.resolutionLabel,
-                                    isSelected: selected
-                                ) {
-                                    appState.displayManager.applyDisplayMode(mode, for: display.id)
-                                }
-                            }
-
-                            if !loDPIModes.isEmpty {
-                                if !hiDPIModes.isEmpty {
-                                    Divider()
-                                        .padding(.vertical, 4)
-                                        .padding(.horizontal, 6)
-                                }
+                                    && display.currentMode?.isHiDPI == mode.isHiDPI
+                                let isNoNotch = appState.displayManager.isNoNotchVariant(mode, in: display)
 
                                 HoverMenuRow {
-                                    withAnimation(.snappy(duration: 0.16)) {
-                                        showLowResModes.toggle()
-                                    }
+                                    appState.displayManager.applyDisplayMode(mode, for: display.id)
                                 } label: {
-                                    HStack {
-                                        Text("Low Resolution")
-                                            .font(.subheadline)
-                                            .foregroundStyle(.secondary)
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "checkmark")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .opacity(selected ? 1 : 0)
+                                            .frame(width: 16)
+                                        Text(mode.resolutionLabel)
+                                            .font(.body)
+                                            .lineLimit(1)
                                         Spacer()
-                                        Image(systemName: showLowResModes ? "chevron.down" : "chevron.right")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                }
-
-                                if showLowResModes || hiDPIModes.isEmpty {
-                                    ForEach(loDPIModes) { mode in
-                                        let selected = display.currentMode?.width == mode.width
-                                            && display.currentMode?.height == mode.height
-                                            && display.currentMode?.isHiDPI == false
-                                        submenuOptionButton(
-                                            label: mode.resolutionLabel,
-                                            detail: "LoDPI",
-                                            isSelected: selected
-                                        ) {
-                                            appState.displayManager.applyDisplayMode(mode, for: display.id)
+                                        HStack(spacing: 4) {
+                                            if isNoNotch {
+                                                ModeTag(text: "No Notch", color: .purple)
+                                            }
+                                            ModeTag(
+                                                text: mode.isHiDPI ? "HiDPI" : "LoDPI",
+                                                color: mode.isHiDPI ? .green : .orange
+                                            )
                                         }
                                     }
                                 }
@@ -759,24 +718,6 @@ struct MenuBarView: View {
         }
     }
 
-    private func filteredModesForNotchPreference(
-        _ modes: [DisplayModeDescriptor],
-        includeNotch: Bool,
-        in display: DisplayInfo
-    ) -> [DisplayModeDescriptor] {
-        guard display.hasNotch else { return modes }
-        let heightsByWidth = Dictionary(grouping: modes, by: \.width).mapValues { $0.map(\.height) }
-        return modes.filter { mode in
-            guard let heights = heightsByWidth[mode.width],
-                  let maxH = heights.max(),
-                  let minH = heights.min(),
-                  maxH != minH else {
-                return true
-            }
-            return includeNotch ? mode.height == maxH : mode.height == minH
-        }
-    }
-
     private func submenuOptionButton(
         label: String,
         detail: String? = nil,
@@ -824,6 +765,20 @@ struct MenuBarView: View {
         }
     }
 
+}
+
+private struct ModeTag: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.16), in: Capsule())
+    }
 }
 
 private struct HoverMenuRow<Label: View>: View {
