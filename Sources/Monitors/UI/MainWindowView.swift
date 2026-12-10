@@ -453,7 +453,9 @@ struct MainWindowView: View {
         let presets = representativeResolutionModes(for: display)
         return HStack(spacing: 12) {
             ForEach(Array(presets.enumerated()), id: \.element.id) { index, mode in
-                let isCurrent = display.currentMode?.width == mode.width && display.currentMode?.height == mode.height
+                let isCurrent = display.currentMode?.width == mode.width
+                    && display.currentMode?.height == mode.height
+                    && display.currentMode?.isHiDPI == mode.isHiDPI
                 let t = presets.count > 1 ? Double(index) / Double(presets.count - 1) : 0.5
                 let fontSize = 20.0 - (t * 10.0) // 20pt (Larger Text) -> 10pt (More Space)
 
@@ -488,17 +490,34 @@ struct MainWindowView: View {
     private func presetCaption(index: Int, count: Int, mode: DisplayModeDescriptor) -> String {
         if count >= 3 && index == 0 { return "Larger Text" }
         if count >= 3 && index == count - 1 { return "More Space" }
+        if mode.isDefault { return "Default" }
         return mode.resolutionLabel
     }
 
     private func representativeResolutionModes(for display: DisplayInfo) -> [DisplayModeDescriptor] {
-        let ordered = appState.displayManager.uniqueLogicalModes(for: display)
-        guard ordered.count > 5 else { return ordered }
+        let grouped = appState.displayManager.uniqueResolutionModes(for: display)
+        var candidates: [DisplayModeDescriptor] = grouped.hidpi.isEmpty
+            ? grouped.lodpi.reversed()
+            : grouped.hidpi.reversed()
+
+        if display.hasNotch,
+           let referenceMode = display.availableModes.first(where: \.isDefault) ?? candidates.max(by: { $0.height < $1.height }),
+           referenceMode.height > 0 {
+            let nativeAspect = Double(referenceMode.width) / Double(referenceMode.height)
+            let nativeAspectModes = candidates.filter {
+                $0.height > 0 && abs((Double($0.width) / Double($0.height)) - nativeAspect) < 0.015
+            }
+            if !nativeAspectModes.isEmpty {
+                candidates = nativeAspectModes
+            }
+        }
+
+        guard candidates.count > 5 else { return candidates }
 
         // Pick 5 evenly-spaced presets from Larger Text to More Space.
         return (0..<5).map { i in
-            let idx = Int((Double(i) / 4.0 * Double(ordered.count - 1)).rounded())
-            return ordered[idx]
+            let idx = Int((Double(i) / 4.0 * Double(candidates.count - 1)).rounded())
+            return candidates[idx]
         }
     }
 

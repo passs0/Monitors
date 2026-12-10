@@ -11,6 +11,10 @@ struct DisplayModeDescriptor: Identifiable, Hashable, @unchecked Sendable {
     let isHiDPI: Bool
     let cgMode: CGDisplayMode
 
+    var isDefault: Bool {
+        (cgMode.ioFlags & 0x4) != 0
+    }
+
     var resolutionLabel: String {
         "\(width) × \(height)"
     }
