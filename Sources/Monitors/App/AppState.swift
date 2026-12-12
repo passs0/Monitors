@@ -41,6 +41,7 @@ final class AppState {
     private var pollingTask: Task<Void, Never>?
     private var lastDisplayIDs: Set<CGDirectDisplayID> = []
     private var lastBuiltInBrightness: Double?
+    private var lastAmbientTarget: Double?
 
     init() {
         lastDisplayIDs = Set(displayManager.displays.map(\.id))
@@ -76,7 +77,7 @@ final class AppState {
             guard let target else { return nil }
             let next = max(0.05, min(1.0, target.brightness + delta))
             self.displayManager.setBrightness(next, for: target.id)
-            return (target.name, next)
+            return (target.id, target.name, next)
         }
 
         hotkeyOSDService.onAdjustExternalVolume = { [weak self] delta in
@@ -91,7 +92,7 @@ final class AppState {
             guard let target else { return nil }
             let next = max(0, min(100, target.ddcVolume + delta))
             self.displayManager.setDDCVolume(next, for: target.id)
-            return (target.name, Double(next) / 100.0, target.isMuted)
+            return (target.id, target.name, Double(next) / 100.0, target.isMuted)
         }
 
         if settings.globalHotkeysEnabled && !hotkeyOSDService.hasAccessibilityPermission {
@@ -263,6 +264,10 @@ final class AppState {
     }
 
     func tickAmbientServices() {
+        if !settings.ambientDimmingEnabled {
+            lastAmbientTarget = nil
+        }
+
         guard settings.ambientDimmingEnabled || settings.autoAppearanceEnabled,
               let lux = ambientLightService.sampleLux() else { return }
 
@@ -275,13 +280,21 @@ final class AppState {
                 maxBrightness: settings.ambientMaxBrightness
             )
 
-            for display in displayManager.displays where !display.isBuiltIn {
-                if settings.excludedExternalDisplayIDs.contains(display.id) {
-                    continue
+            if let prev = lastAmbientTarget {
+                let delta = target - prev
+                if abs(delta) > 0.02 {
+                    lastAmbientTarget = target
+                    for display in displayManager.displays where !display.isBuiltIn {
+                        if settings.excludedExternalDisplayIDs.contains(display.id) {
+                            continue
+                        }
+                        let next = max(0.05, min(1.0, display.brightness + delta))
+                        displayManager.setBrightness(next, for: display.id)
+                    }
                 }
-                if abs(display.brightness - target) > 0.015 {
-                    displayManager.setBrightness(target, for: display.id)
-                }
+            } else {
+                // Establish baseline on first sample so manual brightness adjustments are never overwritten.
+                lastAmbientTarget = target
             }
         }
 

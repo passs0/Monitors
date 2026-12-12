@@ -1,16 +1,17 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import ObjectiveC.runtime
 import Observation
 import SwiftUI
 
 /// Registers global Carbon hotkeys (Option+Command+Arrows) and intercepts F1/F2 brightness keys
-/// when the cursor is on an external monitor, showing a native macOS OSD HUD.
+/// when the cursor is on an external monitor, showing Apple's native OSD HUD.
 @MainActor
 @Observable
 final class HotkeyOSDService {
-    var onAdjustExternalBrightness: ((Double) -> (name: String, value: Double)?)?
-    var onAdjustExternalVolume: ((Int) -> (name: String, value: Double, muted: Bool)?)?
+    var onAdjustExternalBrightness: ((Double) -> (displayID: CGDirectDisplayID, name: String, value: Double)?)?
+    var onAdjustExternalVolume: ((Int) -> (displayID: CGDirectDisplayID, name: String, value: Double, muted: Bool)?)?
 
     private(set) var isAccessibilityGranted: Bool = AXIsProcessTrusted()
     private(set) var isMediaKeyTapActive: Bool = false
@@ -149,11 +150,13 @@ final class HotkeyOSDService {
 
     private func adjustExternalBrightnessWithOSD(delta: Double) {
         if let result = onAdjustExternalBrightness?(delta) {
-            showOSD(
-                symbol: delta >= 0 ? "sun.max.fill" : "sun.min.fill",
-                title: result.name,
-                progress: result.value
-            )
+            if !showNativeOSD(image: 1, displayID: result.displayID, progress: result.value) {
+                showOSD(
+                    symbol: delta >= 0 ? "sun.max.fill" : "sun.min.fill",
+                    title: result.name,
+                    progress: result.value
+                )
+            }
         }
     }
 
@@ -224,15 +227,43 @@ final class HotkeyOSDService {
             adjustExternalBrightnessWithOSD(delta: -0.08)
         case 3:
             if let result = onAdjustExternalVolume?(8) {
-                showOSD(symbol: "speaker.wave.2.fill", title: result.name, progress: result.value)
+                let img: Int64 = result.muted ? 4 : 3
+                if !showNativeOSD(image: img, displayID: result.displayID, progress: result.muted ? 0 : result.value) {
+                    showOSD(symbol: "speaker.wave.2.fill", title: result.name, progress: result.value)
+                }
             }
         case 4:
             if let result = onAdjustExternalVolume?(-8) {
-                showOSD(symbol: "speaker.wave.1.fill", title: result.name, progress: result.value)
+                let img: Int64 = (result.muted || result.value <= 0.001) ? 4 : 3
+                if !showNativeOSD(image: img, displayID: result.displayID, progress: result.muted ? 0 : result.value) {
+                    showOSD(symbol: "speaker.wave.1.fill", title: result.name, progress: result.value)
+                }
             }
         default:
             break
         }
+    }
+
+    @discardableResult
+    private func showNativeOSD(image: Int64, displayID: CGDirectDisplayID, progress: Double) -> Bool {
+        guard dlopen("/System/Library/PrivateFrameworks/OSD.framework/OSD", RTLD_NOW) != nil,
+              let cls: AnyClass = NSClassFromString("OSDManager") else {
+            return false
+        }
+        let sharedSel = NSSelectorFromString("sharedManager")
+        guard let shared = (cls as AnyObject).perform(sharedSel)?.takeUnretainedValue() else {
+            return false
+        }
+        let showSel = NSSelectorFromString("showImage:onDisplayID:priority:msecUntilFade:filledChiclets:totalChiclets:locked:")
+        guard let method = class_getInstanceMethod(cls, showSel) else {
+            return false
+        }
+        typealias ShowOSDFn = @convention(c) (AnyObject, Selector, Int64, CGDirectDisplayID, UInt32, UInt32, UInt32, UInt32, Bool) -> Void
+        let fn = unsafeBitCast(method_getImplementation(method), to: ShowOSDFn.self)
+        let clamped = max(0.0, min(1.0, progress))
+        let filled = UInt32((clamped * 16.0).rounded())
+        fn(shared, showSel, image, displayID, 0x1f4, 1000, filled, 16, false)
+        return true
     }
 
     func showOSD(symbol: String, title: String, progress: Double) {
