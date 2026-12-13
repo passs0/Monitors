@@ -12,6 +12,7 @@ import SwiftUI
 final class HotkeyOSDService {
     var onAdjustExternalBrightness: ((Double) -> (displayID: CGDirectDisplayID, name: String, value: Double)?)?
     var onAdjustExternalVolume: ((Int) -> (displayID: CGDirectDisplayID, name: String, value: Double, muted: Bool)?)?
+    var useModernHUD: Bool = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
 
     private(set) var isAccessibilityGranted: Bool = AXIsProcessTrusted()
     private(set) var isMediaKeyTapActive: Bool = false
@@ -150,11 +151,12 @@ final class HotkeyOSDService {
 
     private func adjustExternalBrightnessWithOSD(delta: Double) {
         if let result = onAdjustExternalBrightness?(delta) {
-            if !showNativeOSD(image: 1, displayID: result.displayID, progress: result.value) {
+            if useModernHUD || !showNativeOSD(image: 1, displayID: result.displayID, progress: result.value) {
                 showOSD(
                     symbol: delta >= 0 ? "sun.max.fill" : "sun.min.fill",
                     title: result.name,
-                    progress: result.value
+                    progress: result.value,
+                    displayID: result.displayID
                 )
             }
         }
@@ -228,15 +230,26 @@ final class HotkeyOSDService {
         case 3:
             if let result = onAdjustExternalVolume?(8) {
                 let img: Int64 = result.muted ? 4 : 3
-                if !showNativeOSD(image: img, displayID: result.displayID, progress: result.muted ? 0 : result.value) {
-                    showOSD(symbol: "speaker.wave.2.fill", title: result.name, progress: result.value)
+                if useModernHUD || !showNativeOSD(image: img, displayID: result.displayID, progress: result.muted ? 0 : result.value) {
+                    showOSD(
+                        symbol: result.muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                        title: result.name,
+                        progress: result.muted ? 0 : result.value,
+                        displayID: result.displayID
+                    )
                 }
             }
         case 4:
             if let result = onAdjustExternalVolume?(-8) {
-                let img: Int64 = (result.muted || result.value <= 0.001) ? 4 : 3
-                if !showNativeOSD(image: img, displayID: result.displayID, progress: result.muted ? 0 : result.value) {
-                    showOSD(symbol: "speaker.wave.1.fill", title: result.name, progress: result.value)
+                let isZeroOrMuted = result.muted || result.value <= 0.001
+                let img: Int64 = isZeroOrMuted ? 4 : 3
+                if useModernHUD || !showNativeOSD(image: img, displayID: result.displayID, progress: result.muted ? 0 : result.value) {
+                    showOSD(
+                        symbol: isZeroOrMuted ? "speaker.slash.fill" : "speaker.wave.1.fill",
+                        title: result.name,
+                        progress: result.muted ? 0 : result.value,
+                        displayID: result.displayID
+                    )
                 }
             }
         default:
@@ -266,20 +279,28 @@ final class HotkeyOSDService {
         return true
     }
 
-    func showOSD(symbol: String, title: String, progress: Double) {
+    func showOSD(symbol: String, title: String, progress: Double, displayID: CGDirectDisplayID? = nil) {
+        let targetScreen: NSScreen? = if let displayID {
+            NSScreen.screens.first(where: {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+            })
+        } else {
+            nil
+        }
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
+        let screen = targetScreen
+            ?? NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
-        let size = NSSize(width: 240, height: 64)
+        let size = NSSize(width: 268, height: 54)
         let origin: NSPoint
         if let screen {
             origin = NSPoint(
-                x: screen.visibleFrame.midX - size.width / 2,
-                y: screen.visibleFrame.minY + 72
+                x: screen.visibleFrame.maxX - size.width - 16,
+                y: screen.visibleFrame.maxY - size.height - 12
             )
         } else {
-            origin = NSPoint(x: 400, y: 120)
+            origin = NSPoint(x: 400, y: 800)
         }
 
         let panel: NSPanel
@@ -330,29 +351,38 @@ private struct OSDHUDView: View {
     let progress: Double
 
     var body: some View {
+        let clamped = max(0.0, min(1.0, progress))
         HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.primary)
-                .frame(width: 24)
+                .frame(width: 22)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(title)
-                        .font(.caption.weight(.medium))
+                        .font(.caption.weight(.semibold))
                         .lineLimit(1)
                     Spacer()
-                    Text("\(Int((progress * 100).rounded()))%")
+                    Text("\(Int((clamped * 100).rounded()))%")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                ProgressView(value: max(0, min(1, progress)))
-                    .progressViewStyle(.linear)
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.16))
+                        Capsule()
+                            .fill(Color.primary.opacity(0.88))
+                            .frame(width: max(0, geo.size.width * clamped))
+                    }
+                }
+                .frame(height: 5)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(width: 240, height: 64)
+        .padding(.vertical, 10)
+        .frame(width: 268, height: 54)
         .appleGlassSurface(in: Capsule())
     }
 }

@@ -870,6 +870,11 @@ struct MainWindowView: View {
                     .onChange(of: appState.settings.globalHotkeysEnabled) { _, _ in
                         appState.syncHotkeySetting()
                     }
+                Toggle("Liquid Glass Top-Right HUD", isOn: $appState.settings.useModernHUD)
+                    .onChange(of: appState.settings.useModernHUD) { _, _ in
+                        appState.syncHotkeySetting()
+                    }
+                    .help("Show a macOS 26/27-style Liquid Glass HUD in the top-right corner instead of the classic bezel.")
                 LabeledContent("External Brightness", value: "⌥⌘↑ / ⌥⌘↓ (or F1 / F2 on external)")
                 LabeledContent("External DDC Volume", value: "⌥⌘→ / ⌥⌘←")
                 LabeledContent("F1 / F2 Interception") {

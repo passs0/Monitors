@@ -57,6 +57,7 @@ final class AppState {
                 self.hotkeyOSDService.requestAccessibilityPermission(showFallbackAlert: true)
             }
         }
+        hotkeyOSDService.useModernHUD = settings.useModernHUD
         hotkeyOSDService.setEnabled(settings.globalHotkeysEnabled)
     }
 
@@ -101,6 +102,7 @@ final class AppState {
                 self.hotkeyOSDService.requestAccessibilityPermission(showFallbackAlert: true)
             }
         }
+        hotkeyOSDService.useModernHUD = settings.useModernHUD
         hotkeyOSDService.setEnabled(settings.globalHotkeysEnabled)
     }
 

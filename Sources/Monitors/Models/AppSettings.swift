@@ -27,6 +27,7 @@ final class AppSettings {
         static let excludedExternalDisplayIDs = "excludedExternalDisplayIDs"
         static let configProtectionEnabled = "configProtectionEnabled"
         static let globalHotkeysEnabled = "globalHotkeysEnabled"
+        static let useModernHUD = "useModernHUD"
         static let syncBrightnessWithBuiltIn = "syncBrightnessWithBuiltIn"
         static let savedSnapshots = "savedDisplaySnapshots"
     }
@@ -85,6 +86,10 @@ final class AppSettings {
         didSet { defaults.set(globalHotkeysEnabled, forKey: Keys.globalHotkeysEnabled) }
     }
 
+    var useModernHUD: Bool {
+        didSet { defaults.set(useModernHUD, forKey: Keys.useModernHUD) }
+    }
+
     var syncBrightnessWithBuiltIn: Bool {
         didSet { defaults.set(syncBrightnessWithBuiltIn, forKey: Keys.syncBrightnessWithBuiltIn) }
     }
@@ -111,6 +116,7 @@ final class AppSettings {
             Keys.appearanceDebounceSeconds: 4.0,
             Keys.configProtectionEnabled: false,
             Keys.globalHotkeysEnabled: true,
+            Keys.useModernHUD: ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26,
             Keys.syncBrightnessWithBuiltIn: false
         ])
 
@@ -126,6 +132,7 @@ final class AppSettings {
         self.appearanceDebounceSeconds = defaults.double(forKey: Keys.appearanceDebounceSeconds)
         self.configProtectionEnabled = defaults.bool(forKey: Keys.configProtectionEnabled)
         self.globalHotkeysEnabled = defaults.bool(forKey: Keys.globalHotkeysEnabled)
+        self.useModernHUD = defaults.bool(forKey: Keys.useModernHUD)
         self.syncBrightnessWithBuiltIn = defaults.bool(forKey: Keys.syncBrightnessWithBuiltIn)
 
         let savedIDs = defaults.array(forKey: Keys.excludedExternalDisplayIDs) as? [Int] ?? []
