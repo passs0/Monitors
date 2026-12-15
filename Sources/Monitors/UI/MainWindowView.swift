@@ -906,8 +906,101 @@ struct MainWindowView: View {
                 Text("Keyboard Shortcuts & OSD")
             }
 
+            Section {
+                Toggle("Keep Awake", isOn: $appState.keepAwakeService.isEnabled)
+                Toggle("Closed-Display Mode (Lid Closed)", isOn: $appState.keepAwakeService.closedDisplayModeEnabled)
+
+                Picker("Auto-Stop Condition", selection: $appState.keepAwakeService.stopCondition) {
+                    ForEach(KeepAwakeService.StopCondition.allCases) { condition in
+                        Text(condition.rawValue).tag(condition)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                switch appState.keepAwakeService.stopCondition {
+                case .indefinite:
+                    EmptyView()
+
+                case .timer:
+                    LabeledContent("Duration") {
+                        HStack(spacing: 6) {
+                            ForEach([15, 30, 60, 120, 240], id: \.self) { mins in
+                                let label = mins >= 60 ? "\(mins / 60)h" : "\(mins)m"
+                                Button(label) {
+                                    appState.keepAwakeService.timerDurationMinutes = mins
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .tint(appState.keepAwakeService.timerDurationMinutes == mins ? .accentColor : .secondary)
+                            }
+                            Stepper(
+                                "\(appState.keepAwakeService.timerDurationMinutes) min",
+                                value: $appState.keepAwakeService.timerDurationMinutes,
+                                in: 1...1440,
+                                step: 5
+                            )
+                            .monospacedDigit()
+                        }
+                    }
+
+                    if let remaining = appState.keepAwakeService.remainingSeconds {
+                        LabeledContent("Time Remaining") {
+                            Text(KeepAwakeService.formatDuration(remaining))
+                                .font(.body.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+
+                case .process:
+                    LabeledContent("Watched Process") {
+                        HStack(spacing: 8) {
+                            Picker("Process", selection: $appState.keepAwakeService.selectedProcess) {
+                                Text("Select Process…").tag(Optional<KeepAwakeService.MonitoredProcess>.none)
+                                ForEach(appState.keepAwakeService.availableProcesses) { proc in
+                                    Text("\(proc.name) (PID \(proc.pid))")
+                                        .tag(Optional(proc))
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(maxWidth: 260)
+
+                            Button {
+                                appState.keepAwakeService.refreshProcesses()
+                            } label: {
+                                Label("Refresh", systemImage: "arrow.clockwise")
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                    .onAppear {
+                        appState.keepAwakeService.refreshProcesses()
+                    }
+                }
+
+                if appState.keepAwakeService.isSystemSleepDisabledExternally {
+                    HStack {
+                        Label("System sleep is currently disabled in pmset.", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("Restore Normal Sleep") {
+                            appState.keepAwakeService.restoreNormalSleep()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
+                if let error = appState.keepAwakeService.lastError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text("Keep Awake & Closed-Display Mode")
+            } footer: {
+                Text("Standard Keep Awake prevents idle sleep while the lid is open. Closed-Display Mode uses pmset to keep your Mac running with the lid closed (prompts once for admin permission) and automatically re-enables sleep when stopped, when the timer expires, or when the watched process exits.")
+            }
+
             Section("General") {
-                Toggle("Keep Display Awake", isOn: $appState.keepAwakeService.isEnabled)
                 Toggle("Open at Login", isOn: $openAtLogin)
                     .onChange(of: openAtLogin) { _, enabled in
                         do {

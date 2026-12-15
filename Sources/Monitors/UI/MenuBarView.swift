@@ -11,6 +11,7 @@ struct MenuBarView: View {
         case colorProfile = "Color Profile"
         case pip = "Picture in Picture"
         case virtualScreens = "Virtual Screens"
+        case keepAwake = "Keep Awake & Lid"
         case tuning = "Tuning & Automation"
     }
 
@@ -259,7 +260,12 @@ struct MenuBarView: View {
                 trailingValue: appState.appearanceService.currentAppearance.rawValue,
                 isOn: $appState.settings.autoAppearanceEnabled
             )
-            toggleRow(title: "Keep Display Awake", systemImage: "cup.and.saucer", isOn: $appState.keepAwakeService.isEnabled)
+            toggleRow(
+                title: "Keep Display Awake",
+                systemImage: "cup.and.saucer",
+                trailingValue: appState.keepAwakeService.statusSummary,
+                isOn: $appState.keepAwakeService.isEnabled
+            )
         }
         .padding(.horizontal, 6)
     }
@@ -343,6 +349,12 @@ struct MenuBarView: View {
                 id: .virtualScreens,
                 badge: appState.virtualDisplayService.activeDisplays.isEmpty ? "" : "\(appState.virtualDisplayService.activeDisplays.count)",
                 systemImage: "plus.rectangle.on.rectangle"
+            )
+
+            submenuTrigger(
+                id: .keepAwake,
+                badge: appState.keepAwakeService.statusSummary ?? "",
+                systemImage: "moon.zzz"
             )
 
             submenuTrigger(
@@ -715,7 +727,141 @@ struct MenuBarView: View {
                 .font(.subheadline)
             }
             .padding(.horizontal, 6)
+
+        case .keepAwake:
+            keepAwakeSubmenuContent
         }
+    }
+
+    private var keepAwakeSubmenuContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            toggleRow(
+                title: "Keep Awake",
+                systemImage: "cup.and.saucer",
+                trailingValue: appState.keepAwakeService.statusSummary,
+                isOn: $appState.keepAwakeService.isEnabled
+            )
+
+            toggleRow(
+                title: "Closed-Display Mode",
+                systemImage: "laptopcomputer.slash",
+                isOn: $appState.keepAwakeService.closedDisplayModeEnabled
+            )
+
+            Text("Keeps Mac awake with lid closed using pmset. Prompts once for admin permission; sleep re-enables automatically.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Auto-Stop Condition")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                Picker("Auto-Stop", selection: $appState.keepAwakeService.stopCondition) {
+                    Text("Indefinite").tag(KeepAwakeService.StopCondition.indefinite)
+                    Text("Timer").tag(KeepAwakeService.StopCondition.timer)
+                    Text("Process").tag(KeepAwakeService.StopCondition.process)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                switch appState.keepAwakeService.stopCondition {
+                case .indefinite:
+                    EmptyView()
+
+                case .timer:
+                    HStack(spacing: 4) {
+                        ForEach([15, 30, 60, 120, 240], id: \.self) { mins in
+                            let label = mins >= 60 ? "\(mins / 60)h" : "\(mins)m"
+                            let selected = appState.keepAwakeService.timerDurationMinutes == mins
+                            Button(label) {
+                                appState.keepAwakeService.timerDurationMinutes = mins
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(selected ? .accentColor : .secondary)
+                        }
+                    }
+
+                    HStack {
+                        Stepper(
+                            value: $appState.keepAwakeService.timerDurationMinutes,
+                            in: 1...1440,
+                            step: 5
+                        ) {
+                            Text("\(appState.keepAwakeService.timerDurationMinutes) min")
+                                .font(.subheadline.monospacedDigit())
+                        }
+                        Spacer()
+                        if let remaining = appState.keepAwakeService.remainingSeconds {
+                            Text(KeepAwakeService.formatDuration(remaining))
+                                .font(.subheadline.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+
+                case .process:
+                    HStack(spacing: 6) {
+                        Picker("Process", selection: $appState.keepAwakeService.selectedProcess) {
+                            Text("Select Process…").tag(Optional<KeepAwakeService.MonitoredProcess>.none)
+                            ForEach(appState.keepAwakeService.availableProcesses) { proc in
+                                Text("\(proc.name) (\(proc.pid))")
+                                    .tag(Optional(proc))
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+
+                        Button {
+                            appState.keepAwakeService.refreshProcesses()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Refresh Running Processes")
+                    }
+                    .onAppear {
+                        appState.keepAwakeService.refreshProcesses()
+                    }
+
+                    if let proc = appState.keepAwakeService.selectedProcess {
+                        Text("Watching \(proc.name) (PID \(proc.pid)) — sleep resumes on exit.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if appState.keepAwakeService.isSystemSleepDisabledExternally {
+                Divider()
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.caption)
+                    Text("System sleep is disabled.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Restore") {
+                        appState.keepAwakeService.restoreNormalSleep()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+
+            if let error = appState.keepAwakeService.lastError {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 6)
     }
 
     private func submenuOptionButton(

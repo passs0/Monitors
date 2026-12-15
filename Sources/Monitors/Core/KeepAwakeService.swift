@@ -1,44 +1,387 @@
+import AppKit
 import Foundation
 import IOKit.pwr_mgt
 import Observation
 
-/// Prevents user-idle display sleep using native IOKit power management assertions.
+/// Prevents display/system sleep via IOKit assertions and optional Closed-Display Mode (`pmset disablesleep`),
+/// with automatic timer countdown and process-exit restoration.
 @MainActor
 @Observable
 final class KeepAwakeService {
+    enum StopCondition: String, CaseIterable, Identifiable {
+        case indefinite = "Indefinite"
+        case timer = "Timer"
+        case process = "While Process Runs"
+
+        var id: String { rawValue }
+    }
+
+    struct MonitoredProcess: Identifiable, Hashable, Sendable {
+        let pid: Int32
+        let name: String
+        let isApp: Bool
+
+        var id: Int32 { pid }
+    }
+
     var isEnabled: Bool = false {
         didSet {
+            guard isEnabled != oldValue else { return }
             if isEnabled {
-                acquireAssertion()
+                startSession()
             } else {
-                releaseAssertion()
+                stopSession()
             }
         }
     }
 
+    var closedDisplayModeEnabled: Bool = false {
+        didSet {
+            guard closedDisplayModeEnabled != oldValue, !isRevertingCDM else { return }
+            if closedDisplayModeEnabled {
+                enableClosedDisplayMode()
+            } else {
+                disableClosedDisplayMode()
+            }
+        }
+    }
+
+    var stopCondition: StopCondition = .indefinite {
+        didSet {
+            guard stopCondition != oldValue else { return }
+            reconfigureAutoStop()
+        }
+    }
+
+    var timerDurationMinutes: Int = 60 {
+        didSet {
+            let clamped = max(1, min(1440, timerDurationMinutes))
+            if timerDurationMinutes != clamped {
+                timerDurationMinutes = clamped
+                return
+            }
+            if isEnabled && stopCondition == .timer {
+                resetTimerDeadline()
+            }
+        }
+    }
+
+    var selectedProcess: MonitoredProcess? {
+        didSet {
+            if isEnabled && stopCondition == .process {
+                configureProcessMonitor()
+            }
+        }
+    }
+
+    private(set) var remainingSeconds: Int?
+    private(set) var availableProcesses: [MonitoredProcess] = []
+    private(set) var lastError: String?
+    private(set) var isSystemSleepDisabledExternally: Bool = false
+
+    var statusSummary: String? {
+        guard isEnabled || closedDisplayModeEnabled else { return nil }
+        var parts: [String] = []
+        if closedDisplayModeEnabled {
+            parts.append("CDM")
+        }
+        switch stopCondition {
+        case .indefinite:
+            break
+        case .timer:
+            if let remainingSeconds {
+                parts.append(Self.formatDuration(remainingSeconds))
+            }
+        case .process:
+            if let proc = selectedProcess {
+                parts.append(proc.name)
+            }
+        }
+        return parts.isEmpty ? "On" : parts.joined(separator: " · ")
+    }
+
     @ObservationIgnored nonisolated(unsafe) private var assertionID: IOPMAssertionID = 0
     @ObservationIgnored nonisolated(unsafe) private var hasAssertion = false
+    @ObservationIgnored nonisolated(unsafe) private var activeAssertionType: String?
+    @ObservationIgnored private var activityToken: NSObjectProtocol?
+    @ObservationIgnored private var monitorTask: Task<Void, Never>?
+    @ObservationIgnored private var timerDeadline: Date?
+    @ObservationIgnored nonisolated(unsafe) private var cdmLockFileURL: URL?
+    @ObservationIgnored private var isRevertingCDM = false
+
+    init() {
+        refreshProcesses()
+        checkExternalSleepDisabled()
+    }
 
     deinit {
         if hasAssertion {
             IOPMAssertionRelease(assertionID)
         }
+        if let cdmLockFileURL {
+            try? FileManager.default.removeItem(at: cdmLockFileURL)
+        }
     }
 
-    private func acquireAssertion() {
-        guard !hasAssertion else { return }
+    func stopAll() {
+        if closedDisplayModeEnabled {
+            isRevertingCDM = true
+            closedDisplayModeEnabled = false
+            isRevertingCDM = false
+            disableClosedDisplayMode()
+        }
+        if isEnabled {
+            isEnabled = false
+        } else {
+            stopSession()
+        }
+    }
+
+    func refreshProcesses() {
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        var seen = Set<Int32>()
+        var result: [MonitoredProcess] = []
+
+        for app in NSWorkspace.shared.runningApplications {
+            let pid = app.processIdentifier
+            guard pid > 0, pid != selfPID, !seen.contains(pid) else { continue }
+            guard app.activationPolicy == .regular || app.activationPolicy == .accessory else { continue }
+            let name = app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent ?? "App \(pid)"
+            seen.insert(pid)
+            result.append(MonitoredProcess(pid: pid, name: name, isApp: true))
+        }
+
+        let cliProcesses = Self.fetchUserCLIProcesses(excluding: seen, selfPID: selfPID)
+        result.append(contentsOf: cliProcesses)
+
+        result.sort { lhs, rhs in
+            if lhs.isApp != rhs.isApp { return lhs.isApp }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+
+        availableProcesses = result
+        if let selected = selectedProcess, !Self.isProcessAlive(selected.pid) {
+            if !isEnabled {
+                selectedProcess = nil
+            }
+        }
+    }
+
+    func checkExternalSleepDisabled() {
+        guard !closedDisplayModeEnabled else {
+            isSystemSleepDisabledExternally = false
+            return
+        }
+        isSystemSleepDisabledExternally = Self.readPMSetSleepDisabled()
+    }
+
+    func restoreNormalSleep() {
+        lastError = nil
+        let result = Self.runPrivilegedShell("/usr/bin/pmset -a disablesleep 0")
+        switch result {
+        case .success:
+            isSystemSleepDisabledExternally = false
+        case .cancelled:
+            break
+        case .failure(let message):
+            lastError = message
+        }
+    }
+
+    // MARK: - Session Lifecycle
+
+    private func startSession() {
+        lastError = nil
+        acquireAssertion(forClosedDisplay: closedDisplayModeEnabled)
+        guard hasAssertion else {
+            isEnabled = false
+            return
+        }
+        beginAppNapPrevention()
+        reconfigureAutoStop()
+    }
+
+    private func stopSession() {
+        monitorTask?.cancel()
+        monitorTask = nil
+        timerDeadline = nil
+        remainingSeconds = nil
+        endAppNapPrevention()
+        releaseAssertion()
+
+        if closedDisplayModeEnabled {
+            isRevertingCDM = true
+            closedDisplayModeEnabled = false
+            isRevertingCDM = false
+            disableClosedDisplayMode()
+        }
+    }
+
+    private func reconfigureAutoStop() {
+        monitorTask?.cancel()
+        monitorTask = nil
+        timerDeadline = nil
+        remainingSeconds = nil
+
+        guard isEnabled else { return }
+
+        switch stopCondition {
+        case .indefinite:
+            break
+        case .timer:
+            resetTimerDeadline()
+            startMonitorLoop()
+        case .process:
+            configureProcessMonitor()
+        }
+    }
+
+    private func resetTimerDeadline() {
+        let totalSeconds = max(60, timerDurationMinutes * 60)
+        timerDeadline = Date().addingTimeInterval(TimeInterval(totalSeconds))
+        remainingSeconds = totalSeconds
+    }
+
+    private func configureProcessMonitor() {
+        guard isEnabled, stopCondition == .process else { return }
+        if let selected = selectedProcess, !Self.isProcessAlive(selected.pid) {
+            selectedProcess = nil
+            isEnabled = false
+            return
+        }
+        startMonitorLoop()
+    }
+
+    private func startMonitorLoop() {
+        monitorTask?.cancel()
+        monitorTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, self.isEnabled else { return }
+
+                switch self.stopCondition {
+                case .indefinite:
+                    return
+                case .timer:
+                    guard let deadline = self.timerDeadline else { return }
+                    let remaining = Int(ceil(deadline.timeIntervalSinceNow))
+                    if remaining <= 0 {
+                        self.remainingSeconds = 0
+                        self.isEnabled = false
+                        return
+                    }
+                    self.remainingSeconds = remaining
+                case .process:
+                    if let target = self.selectedProcess, !Self.isProcessAlive(target.pid) {
+                        self.selectedProcess = nil
+                        self.isEnabled = false
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Closed-Display Mode (pmset disablesleep)
+
+    private func enableClosedDisplayMode() {
+        lastError = nil
+
+        guard let lockURL = createLockFile() else {
+            lastError = "Unable to create Closed-Display Mode session file."
+            revertCDM()
+            return
+        }
+
+        let monitorsPID = ProcessInfo.processInfo.processIdentifier
+        let escapedLock = Self.shellSingleQuoted(lockURL.path)
+        let command = "/usr/bin/pmset -a disablesleep 1 && (while [ -f \(escapedLock) ] && /bin/kill -0 \(monitorsPID) 2>/dev/null; do /bin/sleep 1; done; /usr/bin/pmset -a disablesleep 0) >/dev/null 2>&1 &"
+
+        switch Self.runPrivilegedShell(command) {
+        case .success:
+            cdmLockFileURL = lockURL
+            isSystemSleepDisabledExternally = false
+            if !isEnabled {
+                isEnabled = true
+            } else {
+                // Switch assertion to system-idle sleep so internal display can turn off when lid closes
+                releaseAssertion()
+                acquireAssertion(forClosedDisplay: true)
+            }
+        case .cancelled:
+            try? FileManager.default.removeItem(at: lockURL)
+            revertCDM()
+        case .failure(let message):
+            try? FileManager.default.removeItem(at: lockURL)
+            lastError = message
+            revertCDM()
+        }
+    }
+
+    private func disableClosedDisplayMode() {
+        if let lockURL = cdmLockFileURL {
+            try? FileManager.default.removeItem(at: lockURL)
+            cdmLockFileURL = nil
+        }
+        if isEnabled {
+            // Switch back to standard display-awake assertion
+            releaseAssertion()
+            acquireAssertion(forClosedDisplay: false)
+        }
+    }
+
+    private func revertCDM() {
+        isRevertingCDM = true
+        closedDisplayModeEnabled = false
+        isRevertingCDM = false
+    }
+
+    private func createLockFile() -> URL? {
+        let fm = FileManager.default
+        guard let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = appSupport.appendingPathComponent("Monitors", isDirectory: true)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("cdm-\(UUID().uuidString).lock")
+            guard fm.createFile(atPath: url.path, contents: Data("1".utf8)) else {
+                return nil
+            }
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - IOKit Assertions & App Nap
+
+    private func acquireAssertion(forClosedDisplay: Bool) {
+        let targetType = forClosedDisplay
+            ? kIOPMAssertionTypePreventUserIdleSystemSleep
+            : kIOPMAssertionTypePreventUserIdleDisplaySleep
+
+        if hasAssertion && activeAssertionType == targetType { return }
+        if hasAssertion {
+            releaseAssertion()
+        }
+
         var id: IOPMAssertionID = 0
+        let reason = forClosedDisplay
+            ? "Monitors Closed-Display Mode keeping system awake"
+            : "Monitors keeping display awake"
         let status = IOPMAssertionCreateWithName(
-            kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+            targetType as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            "Monitors keeping display awake" as CFString,
+            reason as CFString,
             &id
         )
         if status == kIOReturnSuccess {
             assertionID = id
             hasAssertion = true
+            activeAssertionType = targetType
         } else {
-            isEnabled = false
+            lastError = "Failed to acquire power assertion (IOReturn \(status))."
         }
     }
 
@@ -47,5 +390,132 @@ final class KeepAwakeService {
         IOPMAssertionRelease(assertionID)
         assertionID = 0
         hasAssertion = false
+        activeAssertionType = nil
+    }
+
+    private func beginAppNapPrevention() {
+        guard activityToken == nil else { return }
+        activityToken = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled],
+            reason: "Keep Awake session active"
+        )
+    }
+
+    private func endAppNapPrevention() {
+        if let token = activityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            activityToken = nil
+        }
+    }
+
+    // MARK: - Helpers
+
+    static func formatDuration(_ totalSeconds: Int) -> String {
+        let clamped = max(0, totalSeconds)
+        let hours = clamped / 3600
+        let minutes = (clamped % 3600) / 60
+        let seconds = clamped % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%02d:%02d", minutes, seconds)
+    }
+
+    private static func isProcessAlive(_ pid: Int32) -> Bool {
+        if kill(pid, 0) == 0 { return true }
+        return errno == EPERM
+    }
+
+    private static func fetchUserCLIProcesses(excluding seen: Set<Int32>, selfPID: Int32) -> [MonitoredProcess] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-u", String(getuid()), "-o", "pid=,comm="]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard let output = String(data: data, encoding: .utf8) else { return [] }
+
+            var results: [MonitoredProcess] = []
+            var localSeen = seen
+            for line in output.split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard let spaceIdx = trimmed.firstIndex(where: { $0.isWhitespace }) else { continue }
+                let pidStr = String(trimmed[..<spaceIdx])
+                let commPath = String(trimmed[spaceIdx...]).trimmingCharacters(in: .whitespaces)
+                guard let pid = Int32(pidStr), pid > 0, pid != selfPID, !localSeen.contains(pid) else { continue }
+
+                // Skip internal macOS XPC/system helpers under /System/ or /usr/libexec/
+                if commPath.hasPrefix("/System/") || commPath.hasPrefix("/usr/libexec/") || commPath.hasPrefix("/usr/sbin/") {
+                    continue
+                }
+                let name = URL(fileURLWithPath: commPath).lastPathComponent
+                guard !name.isEmpty, name != "ps", name != "zsh", name != "bash", name != "sh" else { continue }
+                localSeen.insert(pid)
+                results.append(MonitoredProcess(pid: pid, name: name, isApp: false))
+            }
+            return results
+        } catch {
+            return []
+        }
+    }
+
+    private static func readPMSetSleepDisabled() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        process.arguments = ["-g"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard let output = String(data: data, encoding: .utf8) else { return false }
+            for line in output.split(separator: "\n") {
+                let parts = line.split(whereSeparator: \.isWhitespace)
+                if parts.count >= 2 && parts[0] == "SleepDisabled" && parts[1] == "1" {
+                    return true
+                }
+            }
+        } catch {}
+        return false
+    }
+
+    private enum PrivilegedResult {
+        case success
+        case cancelled
+        case failure(String)
+    }
+
+    private static func runPrivilegedShell(_ command: String) -> PrivilegedResult {
+        let escapedForAppleScript = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let source = "do shell script \"\(escapedForAppleScript)\" with administrator privileges"
+
+        guard let script = NSAppleScript(source: source) else {
+            return .failure("Failed to initialize authorization script.")
+        }
+        var errorDict: NSDictionary?
+        script.executeAndReturnError(&errorDict)
+        if let errorDict {
+            let code = errorDict[NSAppleScript.errorNumber] as? Int ?? 0
+            if code == -128 {
+                return .cancelled
+            }
+            let msg = errorDict[NSAppleScript.errorMessage] as? String ?? "Authorization failed (\(code))."
+            return .failure(msg)
+        }
+        return .success
+    }
+
+    private static func shellSingleQuoted(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

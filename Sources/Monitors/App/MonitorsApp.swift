@@ -52,6 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let appState = AppState()
     private var mainWindow: NSWindow?
 
+    func applicationWillTerminate(_ notification: Notification) {
+        appState.keepAwakeService.stopAll()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
             openMainWindow()
