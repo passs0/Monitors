@@ -85,10 +85,10 @@ final class AppState {
             guard let self else { return nil }
             let cursorDisplay = self.displayManager.displayUnderCursor()
             let target: DisplayInfo?
-            if let cursorDisplay, !cursorDisplay.isBuiltIn, cursorDisplay.supportsDDC {
+            if let cursorDisplay, !cursorDisplay.isBuiltIn, cursorDisplay.supportsDDCVolume {
                 target = cursorDisplay
             } else {
-                target = self.displayManager.displays.first(where: { !$0.isBuiltIn && $0.supportsDDC })
+                target = self.displayManager.displays.first(where: { !$0.isBuiltIn && $0.supportsDDCVolume })
             }
             guard let target else { return nil }
             let next = max(0, min(100, target.ddcVolume + delta))

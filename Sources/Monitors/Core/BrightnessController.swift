@@ -47,7 +47,8 @@ final class BrightnessController {
         }
 
         if display.supportsDDC && !display.usesSoftwareDimming {
-            let ddcValue = Int((clamped * 100.0).rounded())
+            let maxDDC = max(1, display.ddcMaxBrightness)
+            let ddcValue = Int((clamped * Double(maxDDC)).rounded())
             ddcController.writeVCP(displayID: display.id, code: .brightness, value: ddcValue)
             applyGammaDimming(factor: 1.0, displayID: display.id)
         } else {

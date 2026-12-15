@@ -109,6 +109,9 @@ final class DisplayManager {
                 currentMode: current,
                 availableModes: modes,
                 supportsDDC: supportsDDC,
+                supportsDDCVolume: existing?.supportsDDCVolume ?? false,
+                ddcMaxBrightness: existing?.ddcMaxBrightness ?? 100,
+                ddcMaxVolume: existing?.ddcMaxVolume ?? 100,
                 brightness: brightness,
                 ddcVolume: existing?.ddcVolume ?? 50,
                 isMuted: existing?.isMuted ?? false,
@@ -134,6 +137,9 @@ final class DisplayManager {
                     for (id, ddc) in results {
                         if let idx = self.displays.firstIndex(where: { $0.id == id }) {
                             self.displays[idx].supportsDDC = true
+                            self.displays[idx].supportsDDCVolume = ddc.supportsVolume
+                            self.displays[idx].ddcMaxBrightness = ddc.maxBrightness
+                            self.displays[idx].ddcMaxVolume = ddc.maxVolume
                             self.displays[idx].usesSoftwareDimming = false
                             self.displays[idx].brightness = ddc.brightness
                             self.displays[idx].ddcVolume = ddc.volume
@@ -160,15 +166,19 @@ final class DisplayManager {
 
     func setDDCVolume(_ volume: Int, for displayID: CGDirectDisplayID) {
         guard let idx = displays.firstIndex(where: { $0.id == displayID }),
-              displays[idx].supportsDDC else { return }
+              displays[idx].supportsDDC,
+              displays[idx].supportsDDCVolume else { return }
         let clamped = max(0, min(100, volume))
         displays[idx].ddcVolume = clamped
-        ddcController.writeVCP(displayID: displayID, code: .volume, value: clamped)
+        let maxVol = max(1, displays[idx].ddcMaxVolume)
+        let scaled = Int((Double(clamped) / 100.0 * Double(maxVol)).rounded())
+        ddcController.writeVCP(displayID: displayID, code: .volume, value: scaled)
     }
 
     func toggleMute(for displayID: CGDirectDisplayID) {
         guard let idx = displays.firstIndex(where: { $0.id == displayID }),
-              displays[idx].supportsDDC else { return }
+              displays[idx].supportsDDC,
+              displays[idx].supportsDDCVolume else { return }
         let nextMuted = !displays[idx].isMuted
         displays[idx].isMuted = nextMuted
         ddcController.writeVCP(displayID: displayID, code: .mute, value: nextMuted ? 1 : 2)

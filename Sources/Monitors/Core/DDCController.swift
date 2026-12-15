@@ -46,18 +46,26 @@ final class DDCController: @unchecked Sendable {
 
     func probeExternalDisplays(
         _ externalDisplayIDs: [CGDirectDisplayID],
-        completion: @escaping @Sendable ([CGDirectDisplayID: (brightness: Double, volume: Int, muted: Bool)]) -> Void
+        completion: @escaping @Sendable ([CGDirectDisplayID: (brightness: Double, maxBrightness: Int, volume: Int, maxVolume: Int, muted: Bool, supportsVolume: Bool)]) -> Void
     ) {
         queue.async { [weak self] in
             guard let self else { return }
             self.refreshServicesSync(for: externalDisplayIDs)
-            var results: [CGDirectDisplayID: (brightness: Double, volume: Int, muted: Bool)] = [:]
+            var results: [CGDirectDisplayID: (brightness: Double, maxBrightness: Int, volume: Int, maxVolume: Int, muted: Bool, supportsVolume: Bool)] = [:]
             for id in externalDisplayIDs {
                 if let bright = self.readVCPSync(displayID: id, code: .brightness) {
-                    let b = Double(bright.current) / Double(max(bright.max, 1))
-                    let vol = self.readVCPSync(displayID: id, code: .volume)?.current ?? 50
+                    let maxB = max(1, bright.max)
+                    let b = max(0.0, min(1.0, Double(bright.current) / Double(maxB)))
+                    let volumeRead = self.readVCPSync(displayID: id, code: .volume)
+                    let maxV = max(1, volumeRead?.max ?? 100)
+                    let vol: Int
+                    if let volumeRead {
+                        vol = max(0, min(100, Int((Double(volumeRead.current) / Double(maxV) * 100.0).rounded())))
+                    } else {
+                        vol = 50
+                    }
                     let muted = (self.readVCPSync(displayID: id, code: .mute)?.current == 1)
-                    results[id] = (b, vol, muted)
+                    results[id] = (b, maxB, vol, maxV, muted, volumeRead != nil)
                 }
             }
             DispatchQueue.main.async {
@@ -144,7 +152,7 @@ final class DDCController: @unchecked Sendable {
 
             let maxVal = (Int(reply[6]) << 8) | Int(reply[7])
             let curVal = (Int(reply[8]) << 8) | Int(reply[9])
-            return (curVal, max(maxVal, 100))
+            return (curVal, maxVal > 0 ? maxVal : 100)
         }
         return nil
     }
@@ -161,8 +169,14 @@ final class DDCController: @unchecked Sendable {
             var packet: [UInt8] = [0x84, 0x03, code.rawValue, high, low, 0x00]
             packet[5] = Self.checksum(seed: 0x6E ^ 0x51, bytes: packet[0..<5])
 
-            _ = writeI2C(avService, 0x37, 0x51, &packet, UInt32(packet.count))
-            usleep(10_000)
+            for _ in 0..<2 {
+                var tx = packet
+                let status = writeI2C(avService, 0x37, 0x51, &tx, UInt32(tx.count))
+                usleep(10_000)
+                if status == KERN_SUCCESS {
+                    break
+                }
+            }
         }
     }
 

@@ -378,46 +378,51 @@ struct MainWindowView: View {
                 }
             }
 
-            if !display.isBuiltIn && display.supportsDDC {
+            if !display.isBuiltIn {
+                let volumeSupported = display.supportsDDC && display.supportsDDCVolume
                 Section("Display Audio & Input (DDC/CI)") {
                     LabeledContent("Volume") {
                         HStack(spacing: 10) {
                             Button {
                                 appState.displayManager.toggleMute(for: display.id)
                             } label: {
-                                Image(systemName: display.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                    .foregroundStyle(display.isMuted ? .red : .secondary)
+                                Image(systemName: !volumeSupported ? "speaker.slash" : (display.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"))
+                                    .foregroundStyle(volumeSupported && display.isMuted ? Color.red : Color.secondary)
                             }
                             .buttonStyle(.plain)
-                            .help(display.isMuted ? "Unmute \(display.name)" : "Mute \(display.name)")
+                            .disabled(!volumeSupported)
+                            .help(volumeSupported ? (display.isMuted ? "Unmute \(display.name)" : "Mute \(display.name)") : "Volume control is not supported by this display")
                             .accessibilityLabel(display.isMuted ? "Unmute \(display.name)" : "Mute \(display.name)")
 
                             Slider(
                                 value: Binding(
-                                    get: { Double(display.ddcVolume) },
+                                    get: { volumeSupported ? Double(display.ddcVolume) : 0 },
                                     set: { appState.displayManager.setDDCVolume(Int($0.rounded()), for: display.id) }
                                 ),
                                 in: 0...100
                             )
-                            .disabled(display.isMuted)
+                            .disabled(!volumeSupported || display.isMuted)
 
-                            Text("\(display.ddcVolume)%")
+                            Text(volumeSupported ? "\(display.ddcVolume)%" : "--")
                                 .font(.callout.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .frame(width: 42, alignment: .trailing)
                         }
                         .frame(maxWidth: 320)
+                        .opacity(volumeSupported ? 1.0 : 0.45)
                     }
 
-                    LabeledContent("Input Source") {
-                        Menu("Switch Input…") {
-                            ForEach(DisplayManager.commonInputSources, id: \.code) { source in
-                                Button(source.name) {
-                                    appState.displayManager.setInputSource(source.code, for: display.id)
+                    if display.supportsDDC {
+                        LabeledContent("Input Source") {
+                            Menu("Switch Input…") {
+                                ForEach(DisplayManager.commonInputSources, id: \.code) { source in
+                                    Button(source.name) {
+                                        appState.displayManager.setInputSource(source.code, for: display.id)
+                                    }
                                 }
                             }
+                            .frame(maxWidth: 160, alignment: .trailing)
                         }
-                        .frame(maxWidth: 160, alignment: .trailing)
                     }
                 }
             }
@@ -977,6 +982,29 @@ struct MainWindowView: View {
                     }
                 }
 
+                if appState.keepAwakeService.isAuthorizingCDM {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Authorizing Closed-Display Mode…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if appState.keepAwakeService.isEnabled {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(.green)
+                            .frame(width: 7, height: 7)
+                        Text(
+                            appState.keepAwakeService.closedDisplayModeEnabled
+                                ? "Active — sleep, lid-sleep & screensaver prevented"
+                                : "Active — display sleep & screensaver prevented"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+
                 if appState.keepAwakeService.isSystemSleepDisabledExternally {
                     HStack {
                         Label("System sleep is currently disabled in pmset.", systemImage: "exclamationmark.triangle.fill")
@@ -997,7 +1025,7 @@ struct MainWindowView: View {
             } header: {
                 Text("Keep Awake & Closed-Display Mode")
             } footer: {
-                Text("Standard Keep Awake prevents idle sleep while the lid is open. Closed-Display Mode uses pmset to keep your Mac running with the lid closed (prompts once for admin permission) and automatically re-enables sleep when stopped, when the timer expires, or when the watched process exits.")
+                Text("Standard Keep Awake prevents display sleep and screensaver while the lid is open. Closed-Display Mode also uses pmset to keep your Mac running with the lid closed (prompts once for admin permission) and automatically re-enables sleep when stopped, when the timer expires, or when the watched process exits.")
             }
 
             Section("General") {

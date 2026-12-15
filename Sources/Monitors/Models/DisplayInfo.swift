@@ -62,6 +62,9 @@ struct DisplayInfo: Identifiable, @unchecked Sendable {
     var currentMode: DisplayModeDescriptor?
     var availableModes: [DisplayModeDescriptor]
     var supportsDDC: Bool
+    var supportsDDCVolume: Bool = false
+    var ddcMaxBrightness: Int = 100
+    var ddcMaxVolume: Int = 100
     var brightness: Double
     var ddcVolume: Int
     var isMuted: Bool
@@ -71,10 +74,30 @@ struct DisplayInfo: Identifiable, @unchecked Sendable {
         "\(vendorNumber)-\(modelNumber)-\(serialNumber)-\(isBuiltIn ? "builtin" : "ext")"
     }
 
+    var isTV: Bool {
+        guard !isBuiltIn else { return false }
+        if let mode = currentMode, (mode.cgMode.ioFlags & 0x0010_0000) != 0 {
+            return true
+        }
+        return Self.isTVName(name)
+    }
+
     var symbolName: String {
         if isBuiltIn {
             return hasNotch ? "macbook.gen2" : "laptopcomputer"
         }
-        return "display"
+        return isTV ? "tv" : "display"
+    }
+
+    private static func isTVName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        if lower.contains("hdtv") || lower.contains("smarttv") {
+            return true
+        }
+        let tokens = lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        return tokens.contains("tv")
+            || tokens.contains("bravia")
+            || tokens.contains("vizio")
+            || tokens.contains("roku")
     }
 }

@@ -214,35 +214,38 @@ struct MenuBarView: View {
                         }
                     }
 
-                    if !isDisconnected && !display.isBuiltIn && display.supportsDDC {
+                    if !isDisconnected && !display.isBuiltIn {
+                        let volumeSupported = display.supportsDDC && display.supportsDDCVolume
                         HStack(spacing: 8) {
                             Button {
                                 appState.displayManager.toggleMute(for: display.id)
                             } label: {
-                                Image(systemName: display.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                Image(systemName: !volumeSupported ? "speaker.slash" : (display.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"))
                                     .font(.subheadline)
-                                    .foregroundStyle(display.isMuted ? .red : .secondary)
+                                    .foregroundStyle(volumeSupported && display.isMuted ? Color.red : Color.secondary)
                                     .frame(width: 18)
                             }
                             .buttonStyle(.plain)
+                            .disabled(!volumeSupported)
                             .accessibilityLabel(display.isMuted ? "Unmute \(display.name)" : "Mute \(display.name)")
 
                             Slider(
                                 value: Binding(
-                                    get: { Double(display.ddcVolume) },
+                                    get: { volumeSupported ? Double(display.ddcVolume) : 0 },
                                     set: { appState.displayManager.setDDCVolume(Int($0.rounded()), for: display.id) }
                                 ),
                                 in: 0...100
                             )
                             .controlSize(.small)
-                            .tint(.accentColor)
-                            .disabled(display.isMuted)
+                            .tint(volumeSupported ? .accentColor : .secondary)
+                            .disabled(!volumeSupported || display.isMuted)
 
-                            Text("\(display.ddcVolume)%")
+                            Text(volumeSupported ? "\(display.ddcVolume)%" : "--")
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .frame(width: 44, alignment: .trailing)
                         }
+                        .opacity(volumeSupported ? 1.0 : 0.45)
                     }
                 }
                 .padding(.horizontal, 6)
@@ -748,10 +751,33 @@ struct MenuBarView: View {
                 isOn: $appState.keepAwakeService.closedDisplayModeEnabled
             )
 
-            Text("Keeps Mac awake with lid closed using pmset. Prompts once for admin permission; sleep re-enables automatically.")
+            Text("Keeps Mac awake with lid closed using pmset and prevents sleep & screensaver. Prompts once for admin permission; sleep re-enables automatically.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if appState.keepAwakeService.isAuthorizingCDM {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Authorizing Closed-Display Mode…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else if appState.keepAwakeService.isEnabled {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(.green)
+                        .frame(width: 6, height: 6)
+                    Text(
+                        appState.keepAwakeService.closedDisplayModeEnabled
+                            ? "Active — sleep, lid-sleep & screensaver prevented"
+                            : "Active — display sleep & screensaver prevented"
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+            }
 
             Divider()
 

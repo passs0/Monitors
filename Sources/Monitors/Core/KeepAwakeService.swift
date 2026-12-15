@@ -103,7 +103,6 @@ final class KeepAwakeService {
 
     @ObservationIgnored nonisolated(unsafe) private var assertionID: IOPMAssertionID = 0
     @ObservationIgnored nonisolated(unsafe) private var hasAssertion = false
-    @ObservationIgnored nonisolated(unsafe) private var activeAssertionType: String?
     @ObservationIgnored private var activityToken: NSObjectProtocol?
     @ObservationIgnored private var monitorTask: Task<Void, Never>?
     @ObservationIgnored private var timerDeadline: Date?
@@ -195,7 +194,7 @@ final class KeepAwakeService {
 
     private func startSession() {
         lastError = nil
-        acquireAssertion(forClosedDisplay: closedDisplayModeEnabled)
+        acquireAssertion()
         guard hasAssertion else {
             isEnabled = false
             return
@@ -315,12 +314,11 @@ final class KeepAwakeService {
                 }
                 self.cdmLockFileURL = lockURL
                 self.isSystemSleepDisabledExternally = false
+                if !Self.readPMSetSleepDisabled() {
+                    self.lastError = "Closed-Display Mode could not verify pmset SleepDisabled."
+                }
                 if !self.isEnabled {
                     self.isEnabled = true
-                } else {
-                    // Switch assertion to system-idle sleep so internal display can turn off when lid closes
-                    self.releaseAssertion()
-                    self.acquireAssertion(forClosedDisplay: true)
                 }
             case .cancelled:
                 try? FileManager.default.removeItem(at: lockURL)
@@ -337,11 +335,6 @@ final class KeepAwakeService {
         if let lockURL = cdmLockFileURL {
             try? FileManager.default.removeItem(at: lockURL)
             cdmLockFileURL = nil
-        }
-        if isEnabled {
-            // Switch back to standard display-awake assertion
-            releaseAssertion()
-            acquireAssertion(forClosedDisplay: false)
         }
     }
 
@@ -371,30 +364,19 @@ final class KeepAwakeService {
 
     // MARK: - IOKit Assertions & App Nap
 
-    private func acquireAssertion(forClosedDisplay: Bool) {
-        let targetType = forClosedDisplay
-            ? kIOPMAssertionTypePreventUserIdleSystemSleep
-            : kIOPMAssertionTypePreventUserIdleDisplaySleep
-
-        if hasAssertion && activeAssertionType == targetType { return }
-        if hasAssertion {
-            releaseAssertion()
-        }
+    private func acquireAssertion() {
+        guard !hasAssertion else { return }
 
         var id: IOPMAssertionID = 0
-        let reason = forClosedDisplay
-            ? "Monitors Closed-Display Mode keeping system awake"
-            : "Monitors keeping display awake"
         let status = IOPMAssertionCreateWithName(
-            targetType as CFString,
+            kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            reason as CFString,
+            "Monitors keeping display and system awake" as CFString,
             &id
         )
         if status == kIOReturnSuccess {
             assertionID = id
             hasAssertion = true
-            activeAssertionType = targetType
         } else {
             lastError = "Failed to acquire power assertion (IOReturn \(status))."
         }
@@ -405,7 +387,6 @@ final class KeepAwakeService {
         IOPMAssertionRelease(assertionID)
         assertionID = 0
         hasAssertion = false
-        activeAssertionType = nil
     }
 
     private func beginAppNapPrevention() {
