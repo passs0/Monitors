@@ -78,6 +78,7 @@ final class KeepAwakeService {
     private(set) var availableProcesses: [MonitoredProcess] = []
     private(set) var lastError: String?
     private(set) var isSystemSleepDisabledExternally: Bool = false
+    private(set) var isAuthorizingCDM: Bool = false
 
     var statusSummary: String? {
         guard isEnabled || closedDisplayModeEnabled else { return nil }
@@ -177,14 +178,16 @@ final class KeepAwakeService {
 
     func restoreNormalSleep() {
         lastError = nil
-        let result = Self.runPrivilegedShell("/usr/bin/pmset -a disablesleep 0")
-        switch result {
-        case .success:
-            isSystemSleepDisabledExternally = false
-        case .cancelled:
-            break
-        case .failure(let message):
-            lastError = message
+        Task {
+            let result = await Self.runPrivilegedShell("/usr/bin/pmset -a disablesleep 0")
+            switch result {
+            case .success:
+                self.isSystemSleepDisabledExternally = false
+            case .cancelled:
+                break
+            case .failure(let message):
+                self.lastError = message
+            }
         }
     }
 
@@ -285,6 +288,7 @@ final class KeepAwakeService {
     // MARK: - Closed-Display Mode (pmset disablesleep)
 
     private func enableClosedDisplayMode() {
+        guard !isAuthorizingCDM else { return }
         lastError = nil
 
         guard let lockURL = createLockFile() else {
@@ -295,26 +299,37 @@ final class KeepAwakeService {
 
         let monitorsPID = ProcessInfo.processInfo.processIdentifier
         let escapedLock = Self.shellSingleQuoted(lockURL.path)
-        let command = "/usr/bin/pmset -a disablesleep 1 && (while [ -f \(escapedLock) ] && /bin/kill -0 \(monitorsPID) 2>/dev/null; do /bin/sleep 1; done; /usr/bin/pmset -a disablesleep 0) >/dev/null 2>&1 &"
+        let watchdogBody = "while [ -f \(escapedLock) ] && /bin/kill -0 \(monitorsPID) 2>/dev/null; do /bin/sleep 1; done; /usr/bin/pmset -a disablesleep 0"
+        let command = "/usr/bin/pmset -a disablesleep 1; /usr/bin/nohup /bin/sh -c \(Self.shellSingleQuoted(watchdogBody)) </dev/null >/dev/null 2>&1 &"
 
-        switch Self.runPrivilegedShell(command) {
-        case .success:
-            cdmLockFileURL = lockURL
-            isSystemSleepDisabledExternally = false
-            if !isEnabled {
-                isEnabled = true
-            } else {
-                // Switch assertion to system-idle sleep so internal display can turn off when lid closes
-                releaseAssertion()
-                acquireAssertion(forClosedDisplay: true)
+        isAuthorizingCDM = true
+        Task {
+            let result = await Self.runPrivilegedShell(command)
+            self.isAuthorizingCDM = false
+
+            switch result {
+            case .success:
+                guard self.closedDisplayModeEnabled else {
+                    try? FileManager.default.removeItem(at: lockURL)
+                    return
+                }
+                self.cdmLockFileURL = lockURL
+                self.isSystemSleepDisabledExternally = false
+                if !self.isEnabled {
+                    self.isEnabled = true
+                } else {
+                    // Switch assertion to system-idle sleep so internal display can turn off when lid closes
+                    self.releaseAssertion()
+                    self.acquireAssertion(forClosedDisplay: true)
+                }
+            case .cancelled:
+                try? FileManager.default.removeItem(at: lockURL)
+                self.revertCDM()
+            case .failure(let message):
+                try? FileManager.default.removeItem(at: lockURL)
+                self.lastError = message
+                self.revertCDM()
             }
-        case .cancelled:
-            try? FileManager.default.removeItem(at: lockURL)
-            revertCDM()
-        case .failure(let message):
-            try? FileManager.default.removeItem(at: lockURL)
-            lastError = message
-            revertCDM()
         }
     }
 
@@ -487,32 +502,34 @@ final class KeepAwakeService {
         return false
     }
 
-    private enum PrivilegedResult {
+    private enum PrivilegedResult: Sendable {
         case success
         case cancelled
         case failure(String)
     }
 
-    private static func runPrivilegedShell(_ command: String) -> PrivilegedResult {
-        let escapedForAppleScript = command
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let source = "do shell script \"\(escapedForAppleScript)\" with administrator privileges"
+    nonisolated private static func runPrivilegedShell(_ command: String) async -> PrivilegedResult {
+        await Task.detached(priority: .userInitiated) {
+            let escapedForAppleScript = command
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            let source = "do shell script \"\(escapedForAppleScript)\" with administrator privileges"
 
-        guard let script = NSAppleScript(source: source) else {
-            return .failure("Failed to initialize authorization script.")
-        }
-        var errorDict: NSDictionary?
-        script.executeAndReturnError(&errorDict)
-        if let errorDict {
-            let code = errorDict[NSAppleScript.errorNumber] as? Int ?? 0
-            if code == -128 {
-                return .cancelled
+            guard let script = NSAppleScript(source: source) else {
+                return .failure("Failed to initialize authorization script.")
             }
-            let msg = errorDict[NSAppleScript.errorMessage] as? String ?? "Authorization failed (\(code))."
-            return .failure(msg)
-        }
-        return .success
+            var errorDict: NSDictionary?
+            script.executeAndReturnError(&errorDict)
+            if let errorDict {
+                let code = errorDict[NSAppleScript.errorNumber] as? Int ?? 0
+                if code == -128 {
+                    return .cancelled
+                }
+                let msg = errorDict[NSAppleScript.errorMessage] as? String ?? "Authorization failed (\(code))."
+                return .failure(msg)
+            }
+            return .success
+        }.value
     }
 
     private static func shellSingleQuoted(_ path: String) -> String {
