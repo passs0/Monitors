@@ -8,11 +8,15 @@ APP_BUNDLE="$ROOT_DIR/dist/${APP_NAME}.app"
 
 cd "$ROOT_DIR"
 
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+echo "Using macOS SDK: $(xcrun --sdk macosx --show-sdk-version) ($SDKROOT)"
+
 swift build -c release \
+    --sdk "$SDKROOT" \
     -Xswiftc -Osize \
     -Xlinker -dead_strip
 
-BIN_PATH="$(swift build -c release -Xswiftc -Osize -Xlinker -dead_strip --show-bin-path)/${BIN_NAME}"
+BIN_PATH="$(swift build -c release --sdk "$SDKROOT" -Xswiftc -Osize -Xlinker -dead_strip --show-bin-path)/${BIN_NAME}"
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
@@ -60,5 +64,6 @@ else
     codesign --force --sign - "$APP_BUNDLE"
 fi
 codesign -dv "$APP_BUNDLE" 2>&1 | grep -E "Authority|Signature|Identifier" || true
+otool -l "$APP_BUNDLE/Contents/MacOS/${BIN_NAME}" | grep -A 4 LC_BUILD_VERSION || true
 
 echo "Built $APP_BUNDLE"
