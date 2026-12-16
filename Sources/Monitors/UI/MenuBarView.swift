@@ -22,6 +22,7 @@ struct MenuBarView: View {
     @State private var activeSubmenu: Submenu?
     @State private var selectedDisplayID: CGDirectDisplayID?
     @State private var draftResolutionIndices: [CGDirectDisplayID: Int] = [:]
+    @State private var contentHeight: CGFloat = 0
 
     private var activeDisplay: DisplayInfo? {
         appState.displayManager.displays.first(where: { $0.id == selectedDisplayID })
@@ -49,6 +50,12 @@ struct MenuBarView: View {
         .padding(10)
         .frame(width: 330)
         .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { newHeight in
+            contentHeight = newHeight
+        }
+        .background(MenuBarWindowSizeSync(contentHeight: contentHeight))
         .onAppear {
             selectedDisplayID = appState.displayManager.displayUnderCursor()?.id
                 ?? appState.displayManager.displays.first?.id
@@ -75,9 +82,7 @@ struct MenuBarView: View {
     private func submenuHeader(_ submenu: Submenu) -> some View {
         HStack(spacing: 8) {
             Button {
-                withAnimation(.snappy(duration: 0.18)) {
-                    activeSubmenu = nil
-                }
+                activeSubmenu = nil
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
@@ -404,9 +409,7 @@ struct MenuBarView: View {
 
     private func submenuTrigger(id: Submenu, badge: String, systemImage: String) -> some View {
         HoverMenuRow {
-            withAnimation(.snappy(duration: 0.18)) {
-                activeSubmenu = id
-            }
+            activeSubmenu = id
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
@@ -973,6 +976,41 @@ private struct HoverMenuRow<Label: View>: View {
         .buttonStyle(.plain)
         .onHover { hovering in
             isHovered = hovering
+        }
+    }
+}
+
+/// Keeps the host `MenuBarExtra` window height matched to the SwiftUI content height
+/// so switching between tall root menus and shorter submenus never leaves blank space.
+private struct MenuBarWindowSizeSync: NSViewRepresentable {
+    let contentHeight: CGFloat
+
+    final class Coordinator {
+        var lastAppliedHeight: CGFloat = 0
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        view.isHidden = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard contentHeight > 0 else { return }
+        DispatchQueue.main.async {
+            guard let window = nsView.window else { return }
+            let chromeHeight = max(0, window.frame.height - window.contentLayoutRect.height)
+            let targetHeight = ceil(contentHeight + chromeHeight)
+            guard abs(window.frame.height - targetHeight) > 0.5 ||
+                  abs(context.coordinator.lastAppliedHeight - targetHeight) > 0.5 else { return }
+            context.coordinator.lastAppliedHeight = targetHeight
+            var frame = window.frame
+            let topY = frame.maxY
+            frame.size.height = targetHeight
+            frame.origin.y = topY - targetHeight
+            window.setFrame(frame, display: true)
         }
     }
 }
