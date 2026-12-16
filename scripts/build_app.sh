@@ -9,14 +9,16 @@ APP_BUNDLE="$ROOT_DIR/dist/${APP_NAME}.app"
 cd "$ROOT_DIR"
 
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-echo "Using macOS SDK: $(xcrun --sdk macosx --show-sdk-version) ($SDKROOT)"
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+echo "Using macOS SDK: $SDK_VERSION ($SDKROOT)"
 
 swift build -c release \
     --sdk "$SDKROOT" \
     -Xswiftc -Osize \
-    -Xlinker -dead_strip
+    -Xlinker -dead_strip \
+    -Xlinker -platform_version -Xlinker macos -Xlinker 15.0 -Xlinker "$SDK_VERSION"
 
-BIN_PATH="$(swift build -c release --sdk "$SDKROOT" -Xswiftc -Osize -Xlinker -dead_strip --show-bin-path)/${BIN_NAME}"
+BIN_PATH="$(swift build -c release --sdk "$SDKROOT" -Xswiftc -Osize -Xlinker -dead_strip -Xlinker -platform_version -Xlinker macos -Xlinker 15.0 -Xlinker "$SDK_VERSION" --show-bin-path)/${BIN_NAME}"
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
