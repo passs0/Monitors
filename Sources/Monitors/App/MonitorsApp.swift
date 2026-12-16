@@ -18,6 +18,7 @@ struct MonitorsApp: App {
                 .accessibilityLabel("Monitors")
         }
         .menuBarExtraStyle(.window)
+        .windowResizability(.contentSize)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Monitors") {
