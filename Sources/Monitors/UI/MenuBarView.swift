@@ -48,7 +48,7 @@ struct MenuBarView: View {
         }
         .padding(10)
         .frame(width: 330)
-        .fixedSize(horizontal: false, vertical: true)
+        .id(activeSubmenu)
         .onAppear {
             selectedDisplayID = appState.displayManager.displayUnderCursor()?.id
                 ?? appState.displayManager.displays.first?.id
@@ -75,9 +75,7 @@ struct MenuBarView: View {
     private func submenuHeader(_ submenu: Submenu) -> some View {
         HStack(spacing: 8) {
             Button {
-                withAnimation(.snappy(duration: 0.18)) {
-                    activeSubmenu = nil
-                }
+                activeSubmenu = nil
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
@@ -404,9 +402,7 @@ struct MenuBarView: View {
 
     private func submenuTrigger(id: Submenu, badge: String, systemImage: String) -> some View {
         HoverMenuRow {
-            withAnimation(.snappy(duration: 0.18)) {
-                activeSubmenu = id
-            }
+            activeSubmenu = id
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
