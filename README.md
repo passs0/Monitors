@@ -5,7 +5,7 @@
 <h1 align="center">Monitors</h1>
 
 <p align="center">
-  Native macOS display manager for brightness, hardware monitor controls, virtual screens, picture-in-picture streaming, and ambient auto-appearance.
+  Native macOS display utility for brightness, monitor controls, virtual screens, and picture-in-picture.
 </p>
 
 <p align="center">
@@ -29,6 +29,21 @@
 - **Virtual Screens:** Create custom HiDPI virtual displays for headless setups, Sidecar, or streaming.
 - **Picture-in-Picture & 3D LUTs:** Stream any display or window into a floating PiP window with real-time brightness, contrast, saturation, sharpness, and imported `.cube` LUTs.
 - **XDR / EDR Headroom Boost:** Unlock extra peak brightness headroom on compatible Apple XDR and Mini-LED displays.
+
+## How it compares
+
+| | Monitors | BetterDisplay | MonitorControl | Lunar |
+|---|---|---|---|---|
+| Price | Free | Free / Pro | Free | Free / Pro |
+| Open source | Yes | No | Yes | Partly |
+| DDC brightness and volume | Yes | Yes | Yes | Yes |
+| Ambient-light auto brightness | Yes | No | No | Yes |
+| Auto dark / light mode | Yes | No | No | No |
+| Virtual HiDPI screens | Yes | Yes | No | No |
+| PiP streaming with LUTs | Yes | Partly | No | No |
+| Display arrangement | Yes | Yes | No | No |
+
+**Where Monitors falls short:** no per-app or scheduled profiles, no EDID overrides, and a smaller community than BetterDisplay or MonitorControl.
 
 ## Install
 
