@@ -16,7 +16,7 @@ struct SetExternalBrightnessIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let state = SharedAppStateRef.current else {
-            return .result(dialog: "Open Display Utility to adjust displays.")
+            return .result(dialog: "Open Monitors to adjust displays.")
         }
         let target = Double(max(5, min(100, percentage))) / 100.0
         let externals = state.displayManager.displays.filter { !$0.isBuiltIn }
@@ -34,7 +34,7 @@ struct ToggleAmbientDimmingIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let state = SharedAppStateRef.current else {
-            return .result(dialog: "Open Display Utility to toggle ambient dimming.")
+            return .result(dialog: "Open Monitors to toggle ambient dimming.")
         }
         state.settings.ambientDimmingEnabled.toggle()
         let status = state.settings.ambientDimmingEnabled ? "enabled" : "disabled"
@@ -49,7 +49,7 @@ struct ToggleAutoAppearanceIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let state = SharedAppStateRef.current else {
-            return .result(dialog: "Open Display Utility to toggle auto appearance.")
+            return .result(dialog: "Open Monitors to toggle auto appearance.")
         }
         state.settings.autoAppearanceEnabled.toggle()
         let status = state.settings.autoAppearanceEnabled ? "enabled" : "disabled"
@@ -92,7 +92,7 @@ struct ToggleKeepAwakeIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let state = SharedAppStateRef.current else {
-            return .result(dialog: "Open Display Utility to toggle Keep Display Awake.")
+            return .result(dialog: "Open Monitors to toggle Keep Display Awake.")
         }
         state.keepAwakeService.isEnabled.toggle()
         let status = state.keepAwakeService.isEnabled ? "enabled" : "disabled"

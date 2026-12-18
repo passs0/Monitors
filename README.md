@@ -43,7 +43,10 @@
 | PiP streaming with LUTs | Yes | Partly | No | No |
 | Display arrangement | Yes | Yes | No | No |
 
-**Where Monitors falls short:** no per-app or scheduled profiles, no EDID overrides, and a smaller community than BetterDisplay or MonitorControl.
+**Where Monitors falls short:**
+- No per-app or scheduled display profiles.
+- No EDID overrides.
+- Smaller community than BetterDisplay or MonitorControl.
 
 ## Install
 

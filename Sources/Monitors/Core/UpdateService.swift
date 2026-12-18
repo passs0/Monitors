@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Observation
 
-/// Checks GitHub Releases for newer versions of Display Utility using native URLSession.
+/// Checks GitHub Releases for newer versions of Monitors using native URLSession.
 @MainActor
 @Observable
 final class UpdateService {
@@ -52,7 +52,7 @@ final class UpdateService {
                 if presentIfUpToDate {
                     let alert = NSAlert()
                     alert.messageText = "You’re up to date."
-                    alert.informativeText = "Display Utility \(currentVersion) is currently the newest version available."
+                    alert.informativeText = "Monitors \(currentVersion) is currently the newest version available."
                     alert.addButton(withTitle: "OK")
                     NSApp.activate(ignoringOtherApps: true)
                     alert.runModal()
