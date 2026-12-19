@@ -106,6 +106,7 @@ final class KeepAwakeService {
     @ObservationIgnored private var activityToken: NSObjectProtocol?
     @ObservationIgnored private var monitorTask: Task<Void, Never>?
     @ObservationIgnored private var timerDeadline: Date?
+    @ObservationIgnored private var verifySleepTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var cdmLockFileURL: URL?
     @ObservationIgnored private var isRevertingCDM = false
 
@@ -172,16 +173,26 @@ final class KeepAwakeService {
             isSystemSleepDisabledExternally = false
             return
         }
-        isSystemSleepDisabledExternally = Self.readPMSetSleepDisabled()
+        let disabled = Self.readPMSetSleepDisabled()
+        isSystemSleepDisabledExternally = disabled
+        if !disabled {
+            Self.cleanupStaleLockFiles()
+        }
     }
 
     func restoreNormalSleep() {
         lastError = nil
+        verifySleepTask?.cancel()
         Task {
             let result = await Self.runPrivilegedShell("/usr/bin/pmset -a disablesleep 0")
             switch result {
             case .success:
-                self.isSystemSleepDisabledExternally = false
+                Self.cleanupStaleLockFiles()
+                let stillDisabled = Self.readPMSetSleepDisabled()
+                self.isSystemSleepDisabledExternally = stillDisabled
+                if stillDisabled {
+                    self.lastError = "System sleep is still disabled in pmset."
+                }
             case .cancelled:
                 break
             case .failure(let message):
@@ -289,6 +300,7 @@ final class KeepAwakeService {
     private func enableClosedDisplayMode() {
         guard !isAuthorizingCDM else { return }
         lastError = nil
+        verifySleepTask?.cancel()
 
         guard let lockURL = createLockFile() else {
             lastError = "Unable to create Closed-Display Mode session file."
@@ -298,8 +310,12 @@ final class KeepAwakeService {
 
         let monitorsPID = ProcessInfo.processInfo.processIdentifier
         let escapedLock = Self.shellSingleQuoted(lockURL.path)
-        let watchdogBody = "while [ -f \(escapedLock) ] && /bin/kill -0 \(monitorsPID) 2>/dev/null; do /bin/sleep 1; done; /usr/bin/pmset -a disablesleep 0"
-        let command = "/usr/bin/pmset -a disablesleep 1; /usr/bin/nohup /bin/sh -c \(Self.shellSingleQuoted(watchdogBody)) </dev/null >/dev/null 2>&1 &"
+        let watchdogBody = """
+        cleanup() { /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1; /bin/rm -f \(escapedLock); }
+        trap cleanup EXIT HUP INT TERM
+        while [ -f \(escapedLock) ] && /bin/kill -0 \(monitorsPID) 2>/dev/null; do /bin/sleep 1; done
+        """
+        let command = "/usr/bin/pmset -a disablesleep 1; if [ $? -eq 0 ]; then /usr/bin/nohup /bin/sh -c \(Self.shellSingleQuoted(watchdogBody)) </dev/null >/dev/null 2>&1 & fi"
 
         isAuthorizingCDM = true
         Task {
@@ -336,6 +352,15 @@ final class KeepAwakeService {
             try? FileManager.default.removeItem(at: lockURL)
             cdmLockFileURL = nil
         }
+        verifySleepTask?.cancel()
+        verifySleepTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self, !self.closedDisplayModeEnabled else { return }
+            self.checkExternalSleepDisabled()
+            if self.isSystemSleepDisabledExternally {
+                self.lastError = "System sleep is still disabled. Click Restore Normal Sleep to re-enable it."
+            }
+        }
     }
 
     private func revertCDM() {
@@ -346,10 +371,9 @@ final class KeepAwakeService {
 
     private func createLockFile() -> URL? {
         let fm = FileManager.default
-        guard let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+        guard let dir = Self.lockDirectoryURL() else {
             return nil
         }
-        let dir = appSupport.appendingPathComponent("Monitors", isDirectory: true)
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = dir.appendingPathComponent("cdm-\(UUID().uuidString).lock")
@@ -359,6 +383,22 @@ final class KeepAwakeService {
             return url
         } catch {
             return nil
+        }
+    }
+
+    private static func lockDirectoryURL() -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Monitors", isDirectory: true)
+    }
+
+    private static func cleanupStaleLockFiles() {
+        let fm = FileManager.default
+        guard let dir = lockDirectoryURL(),
+              let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for url in items where url.lastPathComponent.hasPrefix("cdm-") && url.pathExtension == "lock" {
+            try? fm.removeItem(at: url)
         }
     }
 
