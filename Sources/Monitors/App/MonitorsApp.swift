@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindow: NSWindow?
 
     func applicationWillTerminate(_ notification: Notification) {
-        appState.keepAwakeService.stopAll()
+        appState.keepAwakeService.stopAll(synchronous: true)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

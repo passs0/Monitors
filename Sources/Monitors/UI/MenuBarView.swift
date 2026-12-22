@@ -52,6 +52,7 @@ struct MenuBarView: View {
         .onAppear {
             selectedDisplayID = appState.displayManager.displayUnderCursor()?.id
                 ?? appState.displayManager.displays.first?.id
+            appState.keepAwakeService.refreshExternalSleepDisabled()
         }
         .onDisappear {
             activeSubmenu = nil
@@ -267,6 +268,23 @@ struct MenuBarView: View {
                 trailingValue: appState.keepAwakeService.statusSummary,
                 isOn: $appState.keepAwakeService.isEnabled
             )
+            if appState.keepAwakeService.isSystemSleepDisabledExternally && !appState.keepAwakeService.closedDisplayModeEnabled {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text("System sleep is disabled")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Restore") {
+                        appState.keepAwakeService.restoreNormalSleep()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(.horizontal, 6)
     }
@@ -354,7 +372,7 @@ struct MenuBarView: View {
 
             submenuTrigger(
                 id: .keepAwake,
-                badge: appState.keepAwakeService.statusSummary ?? "",
+                badge: appState.keepAwakeService.statusSummary ?? (appState.keepAwakeService.isSystemSleepDisabledExternally ? "Sleep Off" : ""),
                 systemImage: "moon.zzz"
             )
 
@@ -746,6 +764,7 @@ struct MenuBarView: View {
                 systemImage: "laptopcomputer.slash",
                 isOn: $appState.keepAwakeService.closedDisplayModeEnabled
             )
+            .disabled(appState.keepAwakeService.isAuthorizingCDM)
 
             Text("Keeps Mac awake with lid closed using pmset and prevents sleep & screensaver. Prompts once for admin permission; sleep re-enables automatically.")
                 .font(.caption2)

@@ -101,6 +101,10 @@ final class KeepAwakeService {
         return parts.isEmpty ? "On" : parts.joined(separator: " · ")
     }
 
+    nonisolated private static let sudoersPath = "/private/etc/sudoers.d/monitors-sleep-restore"
+    nonisolated private static let sudoersTempPath = "/private/etc/sudoers.d/.monitors-sleep-restore.tmp"
+    nonisolated private static let sudoersRule = "%admin ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0"
+
     @ObservationIgnored nonisolated(unsafe) private var assertionID: IOPMAssertionID = 0
     @ObservationIgnored nonisolated(unsafe) private var hasAssertion = false
     @ObservationIgnored private var activityToken: NSObjectProtocol?
@@ -108,11 +112,12 @@ final class KeepAwakeService {
     @ObservationIgnored private var timerDeadline: Date?
     @ObservationIgnored private var verifySleepTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var cdmLockFileURL: URL?
+    @ObservationIgnored private var cdmWatchdogProcess: Process?
     @ObservationIgnored private var isRevertingCDM = false
 
     init() {
         refreshProcesses()
-        checkExternalSleepDisabled()
+        refreshExternalSleepDisabled()
     }
 
     deinit {
@@ -124,12 +129,12 @@ final class KeepAwakeService {
         }
     }
 
-    func stopAll() {
+    func stopAll(synchronous: Bool = false) {
         if closedDisplayModeEnabled {
             isRevertingCDM = true
             closedDisplayModeEnabled = false
             isRevertingCDM = false
-            disableClosedDisplayMode()
+            disableClosedDisplayMode(synchronous: synchronous)
         }
         if isEnabled {
             isEnabled = false
@@ -169,29 +174,62 @@ final class KeepAwakeService {
     }
 
     func checkExternalSleepDisabled() {
+        refreshExternalSleepDisabled()
+    }
+
+    func refreshExternalSleepDisabled() {
         guard !closedDisplayModeEnabled else {
             isSystemSleepDisabledExternally = false
             return
         }
-        let disabled = Self.readPMSetSleepDisabled()
-        isSystemSleepDisabledExternally = disabled
-        if !disabled {
-            Self.cleanupStaleLockFiles()
+        Task { [weak self] in
+            let disabled = await Task.detached(priority: .utility) {
+                Self.readPMSetSleepDisabled()
+            }.value
+            guard let self, !self.closedDisplayModeEnabled else { return }
+            self.isSystemSleepDisabledExternally = disabled
+            if !disabled {
+                Self.cleanupStaleLockFiles()
+                if self.lastError?.hasPrefix("System sleep is still disabled") == true {
+                    self.lastError = nil
+                }
+            }
         }
     }
 
     func restoreNormalSleep() {
         lastError = nil
         verifySleepTask?.cancel()
-        Task {
-            let result = await Self.runPrivilegedShell("/usr/bin/pmset -a disablesleep 0")
+        verifySleepTask = nil
+        Task { [weak self] in
+            let restored = await Task.detached(priority: .userInitiated) {
+                Self.restoreSleepWithoutPrompt()
+            }.value
+            guard let self else { return }
+            if restored {
+                self.cdmWatchdogProcess?.terminate()
+                self.cdmWatchdogProcess = nil
+                Self.cleanupStaleLockFiles()
+                self.isSystemSleepDisabledExternally = false
+                self.lastError = nil
+                return
+            }
+
+            let command = "\(Self.installSudoersCommand()); /usr/bin/pmset -a disablesleep 0"
+            let result = await Self.runPrivilegedShell(command)
             switch result {
             case .success:
-                Self.cleanupStaleLockFiles()
-                let stillDisabled = Self.readPMSetSleepDisabled()
+                let stillDisabled = await Task.detached(priority: .utility) {
+                    Self.readPMSetSleepDisabled()
+                }.value
                 self.isSystemSleepDisabledExternally = stillDisabled
                 if stillDisabled {
                     self.lastError = "System sleep is still disabled in pmset."
+                } else {
+                    self.cdmWatchdogProcess?.terminate()
+                    self.cdmWatchdogProcess = nil
+                    Self.cleanupStaleLockFiles()
+                    self.lastError = nil
                 }
             case .cancelled:
                 break
@@ -301,8 +339,10 @@ final class KeepAwakeService {
         guard !isAuthorizingCDM else { return }
         lastError = nil
         verifySleepTask?.cancel()
+        verifySleepTask = nil
 
-        guard let lockURL = createLockFile() else {
+        guard let lockDir = Self.lockDirectoryURL(),
+              let lockURL = createLockFile() else {
             lastError = "Unable to create Closed-Display Mode session file."
             revertCDM()
             return
@@ -310,30 +350,46 @@ final class KeepAwakeService {
 
         let monitorsPID = ProcessInfo.processInfo.processIdentifier
         let escapedLock = Self.shellSingleQuoted(lockURL.path)
-        let watchdogBody = """
-        cleanup() { /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1; /bin/rm -f \(escapedLock); }
-        trap cleanup EXIT HUP INT TERM
+        let escapedDir = Self.shellSingleQuoted(lockDir.path)
+        let escapedSudoersPath = Self.shellSingleQuoted(Self.sudoersPath)
+        let fallbackWatchdogBody = """
+        cleanup() {
+            if ! /bin/kill -0 \(monitorsPID) 2>/dev/null || [ -z "$(/bin/ls \(escapedDir)/cdm-*.lock 2>/dev/null)" ]; then
+                /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1
+            fi
+            /bin/rm -f \(escapedLock)
+        }
+        trap cleanup EXIT INT TERM
         while [ -f \(escapedLock) ] && /bin/kill -0 \(monitorsPID) 2>/dev/null; do /bin/sleep 1; done
         """
-        let command = "/usr/bin/pmset -a disablesleep 1; if [ $? -eq 0 ]; then /usr/bin/nohup /bin/sh -c \(Self.shellSingleQuoted(watchdogBody)) </dev/null >/dev/null 2>&1 & fi"
+        let command = "\(Self.installSudoersCommand()); /usr/bin/pmset -a disablesleep 1; if [ $? -eq 0 ] && [ ! -f \(escapedSudoersPath) ]; then /usr/bin/nohup /bin/sh -p -c \(Self.shellSingleQuoted(fallbackWatchdogBody)) </dev/null >/dev/null 2>&1 & fi"
 
         isAuthorizingCDM = true
-        Task {
+        Task { [weak self] in
             let result = await Self.runPrivilegedShell(command)
+            guard let self else {
+                try? FileManager.default.removeItem(at: lockURL)
+                return
+            }
             self.isAuthorizingCDM = false
 
             switch result {
             case .success:
                 guard self.closedDisplayModeEnabled else {
                     try? FileManager.default.removeItem(at: lockURL)
+                    self.disableClosedDisplayMode()
                     return
                 }
                 self.cdmLockFileURL = lockURL
+                self.startUserCrashWatchdog(lockURL: lockURL)
                 self.isSystemSleepDisabledExternally = false
-                if !Self.readPMSetSleepDisabled() {
+                let sleepDisabled = await Task.detached(priority: .utility) {
+                    Self.readPMSetSleepDisabled()
+                }.value
+                if self.closedDisplayModeEnabled && !sleepDisabled {
                     self.lastError = "Closed-Display Mode could not verify pmset SleepDisabled."
                 }
-                if !self.isEnabled {
+                if self.closedDisplayModeEnabled && !self.isEnabled {
                     self.isEnabled = true
                 }
             case .cancelled:
@@ -347,19 +403,88 @@ final class KeepAwakeService {
         }
     }
 
-    private func disableClosedDisplayMode() {
+    private func disableClosedDisplayMode(synchronous: Bool = false) {
         if let lockURL = cdmLockFileURL {
             try? FileManager.default.removeItem(at: lockURL)
             cdmLockFileURL = nil
         }
         verifySleepTask?.cancel()
-        verifySleepTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let self, !self.closedDisplayModeEnabled else { return }
-            self.checkExternalSleepDisabled()
-            if self.isSystemSleepDisabledExternally {
-                self.lastError = "System sleep is still disabled. Click Restore Normal Sleep to re-enable it."
+        verifySleepTask = nil
+
+        if synchronous {
+            if Self.restoreSleepWithoutPrompt() {
+                cdmWatchdogProcess?.terminate()
+                cdmWatchdogProcess = nil
+                Self.cleanupStaleLockFiles()
+                isSystemSleepDisabledExternally = false
+                lastError = nil
             }
+            return
+        }
+
+        verifySleepTask = Task { [weak self] in
+            let restored = await Task.detached(priority: .userInitiated) {
+                Self.restoreSleepWithoutPrompt()
+            }.value
+            guard !Task.isCancelled, let self, !self.closedDisplayModeEnabled else { return }
+
+            if restored {
+                self.cdmWatchdogProcess?.terminate()
+                self.cdmWatchdogProcess = nil
+                Self.cleanupStaleLockFiles()
+                self.isSystemSleepDisabledExternally = false
+                self.lastError = nil
+                return
+            }
+
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, !self.closedDisplayModeEnabled else { return }
+
+            let stillDisabled = await Task.detached(priority: .utility) {
+                Self.readPMSetSleepDisabled()
+            }.value
+            guard !Task.isCancelled, !self.closedDisplayModeEnabled else { return }
+
+            self.isSystemSleepDisabledExternally = stillDisabled
+            if stillDisabled {
+                self.lastError = "System sleep is still disabled. Click Restore Normal Sleep to re-enable it."
+            } else {
+                self.cdmWatchdogProcess?.terminate()
+                self.cdmWatchdogProcess = nil
+                Self.cleanupStaleLockFiles()
+                self.lastError = nil
+            }
+        }
+    }
+
+    private func startUserCrashWatchdog(lockURL: URL) {
+        cdmWatchdogProcess?.terminate()
+        cdmWatchdogProcess = nil
+
+        guard let lockDir = Self.lockDirectoryURL() else { return }
+        let monitorsPID = ProcessInfo.processInfo.processIdentifier
+        let escapedLock = Self.shellSingleQuoted(lockURL.path)
+        let escapedDir = Self.shellSingleQuoted(lockDir.path)
+        let script = """
+        trap '' HUP
+        while [ -f \(escapedLock) ] && /bin/kill -0 \(monitorsPID) 2>/dev/null; do /bin/sleep 1; done
+        if ! /bin/kill -0 \(monitorsPID) 2>/dev/null || [ -z "$(/bin/ls \(escapedDir)/cdm-*.lock 2>/dev/null)" ]; then
+            /usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1
+        fi
+        /bin/rm -f \(escapedLock)
+        """
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            cdmWatchdogProcess = process
+        } catch {
+            cdmWatchdogProcess = nil
         }
     }
 
@@ -386,12 +511,12 @@ final class KeepAwakeService {
         }
     }
 
-    private static func lockDirectoryURL() -> URL? {
+    nonisolated private static func lockDirectoryURL() -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("Monitors", isDirectory: true)
     }
 
-    private static func cleanupStaleLockFiles() {
+    nonisolated private static func cleanupStaleLockFiles() {
         let fm = FileManager.default
         guard let dir = lockDirectoryURL(),
               let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
@@ -500,7 +625,31 @@ final class KeepAwakeService {
         }
     }
 
-    private static func readPMSetSleepDisabled() -> Bool {
+    nonisolated private static func installSudoersCommand() -> String {
+        let path = shellSingleQuoted(sudoersPath)
+        let tmp = shellSingleQuoted(sudoersTempPath)
+        let rule = shellSingleQuoted(sudoersRule)
+        return "if [ -d /private/etc/sudoers.d ] && ! /usr/bin/grep -qxF \(rule) \(path) 2>/dev/null; then /usr/bin/printf '%s\\n' \(rule) > \(tmp) && /bin/chmod 0440 \(tmp) && /usr/sbin/chown root:wheel \(tmp) && /usr/sbin/visudo -cf \(tmp) >/dev/null 2>&1 && /bin/mv -f \(tmp) \(path) || /bin/rm -f \(tmp); fi"
+    }
+
+    nonisolated private static func restoreSleepWithoutPrompt() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        process.arguments = ["-n", "/usr/bin/pmset", "-a", "disablesleep", "0"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0 && !readPMSetSleepDisabled()
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated private static func readPMSetSleepDisabled() -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
         process.arguments = ["-g"]
@@ -553,7 +702,7 @@ final class KeepAwakeService {
         }.value
     }
 
-    private static func shellSingleQuoted(_ path: String) -> String {
+    nonisolated private static func shellSingleQuoted(_ path: String) -> String {
         "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

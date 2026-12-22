@@ -914,6 +914,7 @@ struct MainWindowView: View {
             Section {
                 Toggle("Keep Awake", isOn: $appState.keepAwakeService.isEnabled)
                 Toggle("Closed-Display Mode (Lid Closed)", isOn: $appState.keepAwakeService.closedDisplayModeEnabled)
+                    .disabled(appState.keepAwakeService.isAuthorizingCDM)
 
                 Picker("Auto-Stop Condition", selection: $appState.keepAwakeService.stopCondition) {
                     ForEach(KeepAwakeService.StopCondition.allCases) { condition in
@@ -1026,6 +1027,9 @@ struct MainWindowView: View {
                 Text("Keep Awake & Closed-Display Mode")
             } footer: {
                 Text("Standard Keep Awake prevents display sleep and screensaver while the lid is open. Closed-Display Mode also uses pmset to keep your Mac running with the lid closed (prompts once for admin permission) and automatically re-enables sleep when stopped, when the timer expires, or when the watched process exits.")
+            }
+            .onAppear {
+                appState.keepAwakeService.refreshExternalSleepDisabled()
             }
 
             Section("General") {

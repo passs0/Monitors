@@ -50,7 +50,7 @@
 
 ## Install
 
-Download **`Monitors-v1.0.31.dmg`** from [Releases](https://github.com/passs0/Monitors/releases/latest) and drag `Monitors.app` to `/Applications`.
+Download **`Monitors-v1.1.0.dmg`** from [Releases](https://github.com/passs0/Monitors/releases/latest) and drag `Monitors.app` to `/Applications`.
 
 Or build from source:
 ```zsh
