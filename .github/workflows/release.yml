@@ -56,7 +56,7 @@ jobs:
           if [[ "$TAG" != v* ]]; then
             TAG="v$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
           fi
-          DMG_NAME="Monitors-${TAG}.dmg"
+          DMG_NAME="monitors-${TAG}.dmg"
           mkdir -p dist/dmg_stage
           cp -R "dist/Monitors.app" dist/dmg_stage/
           ln -s /Applications dist/dmg_stage/Applications
@@ -67,12 +67,12 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: Monitors-macOS
-          path: dist/Monitors-*.dmg
+          path: dist/monitors-*.dmg
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Monitors-*.dmg
+          files: dist/monitors-*.dmg
           name: "Monitors ${{ github.ref_name }}"
           generate_release_notes: true
