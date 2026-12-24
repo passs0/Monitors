@@ -20,7 +20,7 @@ final class UpdateService {
 
     func checkForUpdates(presentIfUpToDate: Bool = false) async {
         guard !isChecking,
-              let url = URL(string: "https://api.github.com/repos/passs0/Monitors/releases/latest") else {
+              let url = URL(string: "https://api.github.com/repos/passs0/monitors/releases/latest") else {
             return
         }
 

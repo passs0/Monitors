@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/passs0/Monitors/releases/latest"><img src="https://img.shields.io/github/v/release/passs0/Monitors?label=Latest%20Release&color=007AFF" alt="Latest Release" /></a>
+  <a href="https://github.com/passs0/monitors/releases/latest"><img src="https://img.shields.io/github/v/release/passs0/monitors?label=Latest%20Release&color=007AFF" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/macOS-15.0%2B%20%7C%20Apple%20Silicon-black?logo=apple" alt="macOS 15.0+" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" /></a>
 </p>
@@ -50,11 +50,11 @@
 
 ## Install
 
-Download **`Monitors-v1.1.0.dmg`** from [Releases](https://github.com/passs0/Monitors/releases/latest) and drag `Monitors.app` to `/Applications`.
+Download **`Monitors-v1.1.0.dmg`** from [Releases](https://github.com/passs0/monitors/releases/latest) and drag `Monitors.app` to `/Applications`.
 
 Or build from source:
 ```zsh
-git clone https://github.com/passs0/Monitors.git && cd Monitors
+git clone https://github.com/passs0/monitors.git && cd monitors
 ./scripts/build_app.sh
 ```
 
