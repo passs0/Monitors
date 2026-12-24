@@ -1,19 +1,19 @@
 import Foundation
 
-struct ParsedLUT: Sendable {
-    let name: String
-    let dimension: Int
-    let cubeData: Data
+public struct ParsedLUT: Sendable {
+    public let name: String
+    public let dimension: Int
+    public let cubeData: Data
 }
 
 /// Pure Swift parser for standard `.cube` 3D LUT files.
-enum LUTParser {
-    enum ParseError: LocalizedError {
+public enum LUTParser {
+    public enum ParseError: LocalizedError {
         case invalidFormat
         case invalidDimension
         case incompleteData
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .invalidFormat: "Unsupported or malformed .cube LUT file."
             case .invalidDimension: "Invalid LUT_3D_SIZE value."
@@ -22,7 +22,7 @@ enum LUTParser {
         }
     }
 
-    static func parse(url: URL) throws -> ParsedLUT {
+    public static func parse(url: URL) throws -> ParsedLUT {
         let content = try String(contentsOf: url, encoding: .utf8)
         var dimension = 0
         var floats: [Float] = []

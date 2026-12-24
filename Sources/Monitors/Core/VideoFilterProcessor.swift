@@ -1,3 +1,4 @@
+import MonitorsCore
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import CoreVideo

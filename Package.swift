@@ -10,8 +10,13 @@ let package = Package(
         .executable(name: "Monitors", targets: ["Monitors"])
     ],
     targets: [
+        .target(
+            name: "MonitorsCore",
+            path: "Sources/MonitorsCore"
+        ),
         .executableTarget(
             name: "Monitors",
+            dependencies: ["MonitorsCore"],
             path: "Sources/Monitors",
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -29,6 +34,11 @@ let package = Package(
                 .linkedFramework("AppIntents"),
                 .linkedFramework("ServiceManagement")
             ]
+        ),
+        .testTarget(
+            name: "MonitorsCoreTests",
+            dependencies: ["MonitorsCore"],
+            path: "Tests/MonitorsCoreTests"
         )
     ]
 )
