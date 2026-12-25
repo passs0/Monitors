@@ -105,11 +105,12 @@ struct MenuBarView: View {
                 return lhs.id < rhs.id
             }
         let disconnectedIDs = Set(appState.displayManager.disconnectedDisplays.map(\.id))
+        let showSelectionHighlight = allDisplays.count > 1
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             ForEach(allDisplays) { display in
                 let isDisconnected = disconnectedIDs.contains(display.id)
-                let isSelected = display.id == activeDisplay?.id
+                let isSelected = showSelectionHighlight && display.id == activeDisplay?.id
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Button {
@@ -120,13 +121,20 @@ struct MenuBarView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: display.symbolName)
                                     .font(.subheadline)
-                                    .foregroundStyle(isDisconnected ? .tertiary : (isSelected ? .primary : .secondary))
+                                    .foregroundStyle(isDisconnected ? AnyShapeStyle(.tertiary) : (isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary)))
                                     .frame(width: 18)
                                 Text(display.name)
-                                    .font(.body.weight(.medium))
+                                    .font(.body.weight(isSelected ? .semibold : .medium))
                                     .foregroundStyle(isDisconnected ? .secondary : .primary)
                                     .lineLimit(1)
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.accentColor)
+                                }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
 
@@ -137,9 +145,22 @@ struct MenuBarView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         } else if let mode = display.currentMode {
-                            Text(mode.resolutionLabel)
-                                .font(.subheadline.monospacedDigit())
+                            Button {
+                                selectedDisplayID = display.id
+                                activeSubmenu = .displayModes
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(mode.resolutionLabel)
+                                        .font(.subheadline.monospacedDigit())
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
                                 .foregroundStyle(.secondary)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Choose display mode for \(display.name)")
                         }
                         if !display.isBuiltIn && (isDisconnected || appState.displayManager.displays.count > 1) {
                             Toggle("", isOn: Binding(
@@ -213,60 +234,102 @@ struct MenuBarView: View {
                         }
                     }
 
-                    if !isDisconnected && !display.isBuiltIn {
-                        let volumeSupported = display.supportsDDC && display.supportsDDCVolume
+                    if !isDisconnected && !display.isBuiltIn && display.supportsDDC && display.supportsDDCVolume {
                         HStack(spacing: 8) {
                             Button {
                                 appState.displayManager.toggleMute(for: display.id)
                             } label: {
-                                Image(systemName: !volumeSupported ? "speaker.slash" : (display.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"))
+                                Image(systemName: display.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                                     .font(.subheadline)
-                                    .foregroundStyle(volumeSupported && display.isMuted ? Color.red : Color.secondary)
+                                    .foregroundStyle(display.isMuted ? Color.red : Color.secondary)
                                     .frame(width: 18)
                             }
                             .buttonStyle(.plain)
-                            .disabled(!volumeSupported)
                             .accessibilityLabel(display.isMuted ? "Unmute \(display.name)" : "Mute \(display.name)")
 
                             Slider(
                                 value: Binding(
-                                    get: { volumeSupported ? Double(display.ddcVolume) : 0 },
+                                    get: { Double(display.ddcVolume) },
                                     set: { appState.displayManager.setDDCVolume(Int($0.rounded()), for: display.id) }
                                 ),
                                 in: 0...100
                             )
                             .controlSize(.small)
-                            .tint(volumeSupported ? .accentColor : .secondary)
-                            .disabled(!volumeSupported || display.isMuted)
+                            .tint(.accentColor)
+                            .disabled(display.isMuted)
 
-                            Text(volumeSupported ? "\(display.ddcVolume)%" : "--")
+                            Text("\(display.ddcVolume)%")
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .frame(width: 44, alignment: .trailing)
                         }
-                        .opacity(volumeSupported ? 1.0 : 0.45)
                     }
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 8)
+                .padding(.vertical, showSelectionHighlight ? 8 : 0)
+                .background {
+                    if showSelectionHighlight {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isSelected ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.03))
+                    }
+                }
+                .overlay {
+                    if showSelectionHighlight {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08),
+                                lineWidth: 1
+                            )
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if showSelectionHighlight && !isDisconnected {
+                        selectedDisplayID = display.id
+                    }
+                }
             }
         }
     }
 
     private var automationTogglesSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            toggleRow(title: "Ambient External Dimming", systemImage: "sun.min", isOn: $appState.settings.ambientDimmingEnabled)
-            toggleRow(
-                title: "Sunrise–Sunset Sync",
-                systemImage: "sun.horizon",
-                trailingValue: appState.settings.sunriseSunsetSyncEnabled ? appState.currentSolarStatus().phase.rawValue : nil,
-                isOn: $appState.settings.sunriseSunsetSyncEnabled
-            )
-            .onChange(of: appState.settings.sunriseSunsetSyncEnabled) { _, enabled in
-                if enabled && !appState.settings.solarUseCustomSchedule {
-                    appState.locationService.requestLocationIfNeeded()
+        let hasBuiltIn = appState.displayManager.displays.contains { $0.isBuiltIn }
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if let display = activeDisplay, !display.isBuiltIn {
+                if appState.activeHiDPIMirror(for: display.id) != nil || appState.canEnableExternalHiDPI(for: display) {
+                    subpixelHiDPIRow(for: display)
                 }
+                toggleRow(
+                    title: "Auto-Brightness",
+                    systemImage: "sun.min",
+                    isOn: Binding(
+                        get: { appState.isAmbientDimmingEnabled(for: display) },
+                        set: { appState.setAmbientDimming($0, for: display) }
+                    )
+                )
+                toggleRow(
+                    title: "Sunrise–Sunset Sync",
+                    systemImage: "sun.horizon",
+                    trailingValue: appState.isSunriseSunsetEnabled(for: display) ? appState.currentSolarStatus().phase.rawValue : nil,
+                    isOn: Binding(
+                        get: { appState.isSunriseSunsetEnabled(for: display) },
+                        set: { appState.setSunriseSunset($0, for: display) }
+                    )
+                )
+                if hasBuiltIn {
+                    toggleRow(
+                        title: "Sync with Built-in",
+                        systemImage: "sun.max",
+                        isOn: Binding(
+                            get: { appState.isBuiltInSyncEnabled(for: display) },
+                            set: { appState.setBuiltInSync($0, for: display) }
+                        )
+                    )
+                }
+                Divider()
+                    .padding(.vertical, 2)
             }
-            toggleRow(title: "Sync with Built-in Brightness", systemImage: "sun.max", isOn: $appState.settings.syncBrightnessWithBuiltIn)
             toggleRow(
                 title: "Auto Dark / Light Mode",
                 systemImage: "circle.lefthalf.filled",
@@ -367,6 +430,9 @@ struct MenuBarView: View {
                     badge: "",
                     systemImage: "paintpalette"
                 )
+
+                Divider()
+                    .padding(.vertical, 2)
             }
 
             submenuTrigger(
@@ -381,11 +447,13 @@ struct MenuBarView: View {
                 systemImage: "plus.rectangle.on.rectangle"
             )
 
-            submenuTrigger(
-                id: .keepAwake,
-                badge: appState.keepAwakeService.statusSummary ?? (appState.keepAwakeService.isSystemSleepDisabledExternally ? "Sleep Off" : ""),
-                systemImage: "moon.zzz"
-            )
+            if activeDisplay?.isBuiltIn != false {
+                submenuTrigger(
+                    id: .keepAwake,
+                    badge: appState.keepAwakeService.statusSummary ?? (appState.keepAwakeService.isSystemSleepDisabledExternally ? "Sleep Off" : ""),
+                    systemImage: "moon.zzz"
+                )
+            }
 
             submenuTrigger(
                 id: .tuning,
@@ -453,6 +521,53 @@ struct MenuBarView: View {
         }
     }
 
+    @ViewBuilder
+    private func subpixelHiDPIRow(for display: DisplayInfo) -> some View {
+        let activeMirror = appState.activeHiDPIMirror(for: display.id)
+        if activeMirror != nil || appState.canEnableExternalHiDPI(for: display) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+                    Text("Subpixel HiDPI")
+                        .font(.body)
+                    Spacer()
+                    if appState.isTogglingExternalHiDPI {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Toggle("", isOn: Binding(
+                        get: { activeMirror != nil },
+                        set: { enabled in
+                            if enabled {
+                                Task {
+                                    if let virtualID = await appState.enableExternalHiDPI(for: display) {
+                                        selectedDisplayID = virtualID
+                                    }
+                                }
+                            } else if let activeMirror {
+                                if let physicalID = appState.disableExternalHiDPI(for: activeMirror) {
+                                    selectedDisplayID = physicalID
+                                }
+                            }
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(appState.isTogglingExternalHiDPI)
+                }
+                if let error = appState.lastHiDPIError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
     // MARK: - Submenu Detail Pages
 
     @ViewBuilder
@@ -476,46 +591,13 @@ struct MenuBarView: View {
 
         case .displayModes:
             if let display = activeDisplay {
-                let grouped = appState.displayManager.uniqueResolutionModes(for: display)
-                let allModes = grouped.hidpi + grouped.lodpi
-
                 VStack(alignment: .leading, spacing: 6) {
-                    if !display.isBuiltIn {
-                        let activeMirror = appState.activeHiDPIMirror(for: display.id)
-                        HStack(spacing: 8) {
-                            Image(systemName: "sparkles")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 18)
-                            Text("Subpixel HiDPI")
-                                .font(.body)
-                            Spacer()
-                            if appState.isTogglingExternalHiDPI {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                            Toggle("", isOn: Binding(
-                                get: { activeMirror != nil },
-                                set: { enabled in
-                                    if enabled {
-                                        Task {
-                                            if let virtualID = await appState.enableExternalHiDPI(for: display) {
-                                                selectedDisplayID = virtualID
-                                            }
-                                        }
-                                    } else if let activeMirror {
-                                        if let physicalID = appState.disableExternalHiDPI(for: activeMirror) {
-                                            selectedDisplayID = physicalID
-                                        }
-                                    }
-                                }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .disabled(appState.isTogglingExternalHiDPI)
-                        }
-                        .padding(.horizontal, 6)
+                    let grouped = appState.displayManager.uniqueResolutionModes(for: display)
+                    let allModes = grouped.hidpi + grouped.lodpi
+
+                    if appState.activeHiDPIMirror(for: display.id) != nil || appState.canEnableExternalHiDPI(for: display) {
+                        subpixelHiDPIRow(for: display)
+                            .padding(.horizontal, 6)
                         Divider()
                     }
 
@@ -526,6 +608,7 @@ struct MenuBarView: View {
                                     && display.currentMode?.height == mode.height
                                     && display.currentMode?.isHiDPI == mode.isHiDPI
                                 let isNoNotch = appState.displayManager.isNoNotchVariant(mode, in: display)
+                                let isDefaultMode = appState.displayManager.isDefaultDisplayMode(mode, in: display)
 
                                 HoverMenuRow {
                                     appState.displayManager.applyDisplayMode(mode, for: display.id)
@@ -541,6 +624,9 @@ struct MenuBarView: View {
                                             .lineLimit(1)
                                         Spacer()
                                         HStack(spacing: 4) {
+                                            if isDefaultMode {
+                                                ModeTag(text: "Default", color: .blue)
+                                            }
                                             if isNoNotch {
                                                 ModeTag(text: "No Notch", color: .purple)
                                             }

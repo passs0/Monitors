@@ -24,8 +24,8 @@
 
 - **Unified Brightness, Volume & Input Switching:** Control built-in and external display brightness, hardware monitor volume and mute, software dimming, and DDC/CI input sources (HDMI 1/2, DisplayPort 1/2, USB-C) from the menu bar or main window.
 - **Resolution, Rotation & Arrangement:** Switch HiDPI and refresh-rate modes (including notch and no-notch options), rotate external monitors (0°, 90°, 180°, 270°), disconnect or reconnect external displays in software, snap layouts on a drag-and-drop canvas, and protect saved configurations across wake or reconnect.
-- **Virtual Screens & External Subpixel HiDPI:** Create custom HiDPI virtual displays for headless setups, Sidecar, or streaming, or mirror a 2× Retina virtual screen onto standard external monitors for sharper subpixel HiDPI scaling.
-- **Ambient & Sunrise–Sunset Sync:** Match external DDC/CI monitor brightness to your Mac's ambient light sensor, built-in display, or local sunrise–sunset schedule (automatic location or custom times) while preserving per-monitor manual offsets.
+- **Virtual Screens & External Subpixel HiDPI:** Create custom HiDPI virtual displays for headless setups, Sidecar, or streaming, or enable Subpixel HiDPI right from the menu bar for dense 5% fractional HiDPI scaling across 1080p, 1440p, 4K+, and ultrawide monitors.
+- **Per-Display Ambient & Sunrise–Sunset Sync:** Independently toggle Auto-Brightness, Sunrise–Sunset Sync, and Sync with Built-in per external monitor while preserving per-monitor manual offsets.
 - **Automatic Dark & Light Mode:** Switch system appearance from ambient light using hysteresis and a sustain delay to prevent flicker.
 - **Keep Awake & Closed-Display Mode:** Prevent display sleep and screensavers while open, or keep your Mac running with the lid closed and automatically restore normal sleep when stopped, when a timer expires, or when a watched app or process exits.
 - **Picture-in-Picture & 3D LUTs:** Stream any display or window into a floating PiP window with real-time brightness, contrast, saturation, sharpness, and imported `.cube` 3D LUTs.
@@ -52,7 +52,7 @@
 
 ## Install
 
-Download **`monitors-v1.3.0.dmg`** from [Releases](https://github.com/passs0/monitors/releases/latest) and drag `Monitors.app` to `/Applications`.
+Download **`monitors-v1.4.0.dmg`** from [Releases](https://github.com/passs0/monitors/releases/latest) and drag `Monitors.app` to `/Applications`.
 
 Or build from source:
 ```zsh

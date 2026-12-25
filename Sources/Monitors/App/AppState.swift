@@ -39,6 +39,7 @@ final class AppState {
     var updateService = UpdateService()
     var keepAwakeService = KeepAwakeService()
     var isTogglingExternalHiDPI = false
+    var lastHiDPIError: String?
 
     private var pollingTask: Task<Void, Never>?
     private var lastDisplayIDs: Set<CGDirectDisplayID> = []
@@ -212,25 +213,33 @@ final class AppState {
 
         let solarTarget: Double? = settings.sunriseSunsetSyncEnabled ? currentSolarStatus().target : nil
 
-        if let baseTarget = BrightnessSyncEngine.combinedBaseTarget(
-            builtInBrightness: builtInTarget,
-            ambientTarget: ambientTarget,
-            solarTarget: solarTarget
-        ) {
-            lastSyncBaseTarget = baseTarget
-            for display in displayManager.displays where !display.isBuiltIn {
-                if settings.excludedExternalDisplayIDs.contains(display.id) {
-                    continue
-                }
-                if let next = brightnessSyncEngine.targetBrightness(
-                    forKey: display.uniqueKey,
-                    currentBrightness: display.brightness,
-                    baseTarget: baseTarget
-                ) {
-                    displayManager.setBrightness(next, for: display.id, isSyncAdjustment: true)
-                }
+        var anySyncApplied = false
+        for display in displayManager.displays where !display.isBuiltIn {
+            if settings.excludedExternalDisplayIDs.contains(display.id) {
+                continue
             }
-        } else {
+            let key = displaySettingsKey(for: display)
+            let dBuiltIn = settings.builtInSyncExcludedDisplayKeys.contains(key) ? nil : builtInTarget
+            let dAmbient = settings.ambientExcludedDisplayKeys.contains(key) ? nil : ambientTarget
+            let dSolar = settings.solarExcludedDisplayKeys.contains(key) ? nil : solarTarget
+
+            guard let baseTarget = BrightnessSyncEngine.combinedBaseTarget(
+                builtInBrightness: dBuiltIn,
+                ambientTarget: dAmbient,
+                solarTarget: dSolar
+            ) else { continue }
+
+            anySyncApplied = true
+            lastSyncBaseTarget = baseTarget
+            if let next = brightnessSyncEngine.targetBrightness(
+                forKey: display.uniqueKey,
+                currentBrightness: display.brightness,
+                baseTarget: baseTarget
+            ) {
+                displayManager.setBrightness(next, for: display.id, isSyncAdjustment: true)
+            }
+        }
+        if !anySyncApplied {
             lastSyncBaseTarget = nil
             brightnessSyncEngine.resetAll()
         }
@@ -245,18 +254,100 @@ final class AppState {
         }
     }
 
+    func displaySettingsKey(for display: DisplayInfo) -> String {
+        if let mirror = activeHiDPIMirror(for: display.id),
+           let physicalID = mirror.mirroredToDisplayID,
+           let physical = displayManager.disconnectedDisplays.first(where: { $0.id == physicalID })
+            ?? displayManager.displays.first(where: { $0.id == physicalID }) {
+            return physical.uniqueKey
+        }
+        return display.uniqueKey
+    }
+
+    func isAmbientDimmingEnabled(for display: DisplayInfo) -> Bool {
+        settings.ambientDimmingEnabled && !settings.ambientExcludedDisplayKeys.contains(displaySettingsKey(for: display))
+    }
+
+    func setAmbientDimming(_ enabled: Bool, for display: DisplayInfo) {
+        let key = displaySettingsKey(for: display)
+        if enabled {
+            if !settings.ambientDimmingEnabled {
+                for other in displayManager.displays where !other.isBuiltIn && displaySettingsKey(for: other) != key {
+                    settings.ambientExcludedDisplayKeys.insert(displaySettingsKey(for: other))
+                }
+                settings.ambientDimmingEnabled = true
+            }
+            settings.ambientExcludedDisplayKeys.remove(key)
+        } else {
+            settings.ambientExcludedDisplayKeys.insert(key)
+        }
+    }
+
+    func isSunriseSunsetEnabled(for display: DisplayInfo) -> Bool {
+        settings.sunriseSunsetSyncEnabled && !settings.solarExcludedDisplayKeys.contains(displaySettingsKey(for: display))
+    }
+
+    func setSunriseSunset(_ enabled: Bool, for display: DisplayInfo) {
+        let key = displaySettingsKey(for: display)
+        if enabled {
+            if !settings.sunriseSunsetSyncEnabled {
+                for other in displayManager.displays where !other.isBuiltIn && displaySettingsKey(for: other) != key {
+                    settings.solarExcludedDisplayKeys.insert(displaySettingsKey(for: other))
+                }
+                settings.sunriseSunsetSyncEnabled = true
+            }
+            settings.solarExcludedDisplayKeys.remove(key)
+            if !settings.solarUseCustomSchedule {
+                locationService.requestLocationIfNeeded()
+            }
+        } else {
+            settings.solarExcludedDisplayKeys.insert(key)
+        }
+    }
+
+    func isBuiltInSyncEnabled(for display: DisplayInfo) -> Bool {
+        settings.syncBrightnessWithBuiltIn && !settings.builtInSyncExcludedDisplayKeys.contains(displaySettingsKey(for: display))
+    }
+
+    func setBuiltInSync(_ enabled: Bool, for display: DisplayInfo) {
+        let key = displaySettingsKey(for: display)
+        if enabled {
+            if !settings.syncBrightnessWithBuiltIn {
+                for other in displayManager.displays where !other.isBuiltIn && displaySettingsKey(for: other) != key {
+                    settings.builtInSyncExcludedDisplayKeys.insert(displaySettingsKey(for: other))
+                }
+                settings.syncBrightnessWithBuiltIn = true
+            }
+            settings.builtInSyncExcludedDisplayKeys.remove(key)
+        } else {
+            settings.builtInSyncExcludedDisplayKeys.insert(key)
+        }
+    }
+
     func activeHiDPIMirror(for displayID: CGDirectDisplayID) -> VirtualDisplayConfig? {
         virtualDisplayService.activeDisplays.first {
             $0.mirroredToDisplayID == displayID || $0.displayID == displayID
         }
     }
 
+    func canEnableExternalHiDPI(for display: DisplayInfo) -> Bool {
+        !display.isBuiltIn &&
+        activeHiDPIMirror(for: display.id) == nil &&
+        !virtualDisplayService.activeDisplays.contains(where: { $0.displayID == display.id })
+    }
+
     func nativePixelDimensions(for display: DisplayInfo) -> (width: Int, height: Int) {
+        if let refMode = display.currentMode ?? display.availableModes.first(where: \.isDefault) {
+            let refAspect = Double(refMode.width) / Double(max(1, refMode.height))
+            if let maxSameAspect = display.availableModes
+                .filter({ abs((Double($0.width) / Double(max(1, $0.height))) - refAspect) < 0.05 })
+                .max(by: { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }) {
+                return (maxSameAspect.pixelWidth, maxSameAspect.pixelHeight)
+            }
+            return (refMode.pixelWidth, refMode.pixelHeight)
+        }
         if let maxMode = display.availableModes.max(by: { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }) {
             return (maxMode.pixelWidth, maxMode.pixelHeight)
-        }
-        if let current = display.currentMode {
-            return (current.pixelWidth, current.pixelHeight)
         }
         return (1920, 1080)
     }
@@ -268,9 +359,12 @@ final class AppState {
         targetHeight: Int? = nil
     ) async -> CGDirectDisplayID? {
         guard !isTogglingExternalHiDPI,
-              !display.isBuiltIn,
-              activeHiDPIMirror(for: display.id) == nil else { return nil }
+              canEnableExternalHiDPI(for: display) else {
+            NSLog("[Monitors] enableExternalHiDPI guard blocked: toggling=%d canEnable=%d", isTogglingExternalHiDPI ? 1 : 0, canEnableExternalHiDPI(for: display) ? 1 : 0)
+            return nil
+        }
 
+        lastHiDPIError = nil
         isTogglingExternalHiDPI = true
         defer { isTogglingExternalHiDPI = false }
 
@@ -283,7 +377,6 @@ final class AppState {
         let chosenW = targetWidth ?? defaultTarget.width
         let chosenH = targetHeight ?? defaultTarget.height
         let hz = display.currentMode?.refreshRate ?? 60.0
-        let physicalMM = CGDisplayScreenSize(display.id)
 
         guard let virtual = virtualDisplayService.createVirtualDisplay(
             name: "\(display.name) HiDPI",
@@ -292,18 +385,28 @@ final class AppState {
             refreshRate: hz >= 30.0 ? hz : 60.0,
             hiDPI: true,
             mirroredToDisplayID: display.id,
-            sizeInMillimeters: physicalMM,
+            sizeInMillimeters: nil,
             extraHiDPIModes: extraModes
         ) else {
+            lastHiDPIError = "Failed to create HiDPI virtual display."
+            NSLog("[Monitors] createVirtualDisplay returned nil for display %u (%dx%d)", display.id, chosenW, chosenH)
             return nil
         }
 
-        for _ in 0..<40 {
-            if CGDisplayIsOnline(virtual.displayID) != 0 { break }
-            try? await Task.sleep(for: .milliseconds(50))
+        var mirrored = displayManager.setMirror(displayID: display.id, mirrorOf: virtual.displayID)
+        if !mirrored && displayManager.lastMirrorErrorCode == 1001 {
+            for _ in 0..<5 {
+                try? await Task.sleep(for: .milliseconds(20))
+                if displayManager.setMirror(displayID: display.id, mirrorOf: virtual.displayID) {
+                    mirrored = true
+                    break
+                }
+                if displayManager.lastMirrorErrorCode != 1001 { break }
+            }
         }
-
-        guard displayManager.setMirror(displayID: display.id, mirrorOf: virtual.displayID) else {
+        guard mirrored else {
+            let code = displayManager.lastMirrorErrorCode.map { " (CGError \($0))" } ?? ""
+            lastHiDPIError = "macOS could not mirror this display to the HiDPI virtual screen\(code)."
             virtualDisplayService.removeVirtualDisplay(id: virtual.id)
             displayManager.refreshDisplays()
             return nil
@@ -321,10 +424,10 @@ final class AppState {
     @discardableResult
     func disableExternalHiDPI(for mirror: VirtualDisplayConfig) -> CGDirectDisplayID? {
         let physicalID = mirror.mirroredToDisplayID
-        if let physicalID {
+        virtualDisplayService.removeVirtualDisplay(id: mirror.id)
+        if let physicalID, CGDisplayIsInMirrorSet(physicalID) != 0 {
             displayManager.setMirror(displayID: physicalID, mirrorOf: kCGNullDirectDisplay)
         }
-        virtualDisplayService.removeVirtualDisplay(id: mirror.id)
         displayManager.refreshDisplays()
         return physicalID
     }

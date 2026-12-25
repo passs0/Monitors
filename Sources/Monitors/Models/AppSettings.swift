@@ -39,6 +39,9 @@ final class AppSettings {
         static let solarLatitude = "solarLatitude"
         static let solarLongitude = "solarLongitude"
         static let savedSnapshots = "savedDisplaySnapshots"
+        static let ambientExcludedDisplayKeys = "ambientExcludedDisplayKeys"
+        static let solarExcludedDisplayKeys = "solarExcludedDisplayKeys"
+        static let builtInSyncExcludedDisplayKeys = "builtInSyncExcludedDisplayKeys"
     }
 
     private let defaults = UserDefaults.standard
@@ -85,6 +88,18 @@ final class AppSettings {
 
     var excludedExternalDisplayIDs: Set<UInt32> {
         didSet { defaults.set(Array(excludedExternalDisplayIDs).map(Int.init), forKey: Keys.excludedExternalDisplayIDs) }
+    }
+
+    var ambientExcludedDisplayKeys: Set<String> {
+        didSet { defaults.set(Array(ambientExcludedDisplayKeys), forKey: Keys.ambientExcludedDisplayKeys) }
+    }
+
+    var solarExcludedDisplayKeys: Set<String> {
+        didSet { defaults.set(Array(solarExcludedDisplayKeys), forKey: Keys.solarExcludedDisplayKeys) }
+    }
+
+    var builtInSyncExcludedDisplayKeys: Set<String> {
+        didSet { defaults.set(Array(builtInSyncExcludedDisplayKeys), forKey: Keys.builtInSyncExcludedDisplayKeys) }
     }
 
     var configProtectionEnabled: Bool {
@@ -210,6 +225,9 @@ final class AppSettings {
 
         let savedIDs = defaults.array(forKey: Keys.excludedExternalDisplayIDs) as? [Int] ?? []
         self.excludedExternalDisplayIDs = Set(savedIDs.map(UInt32.init))
+        self.ambientExcludedDisplayKeys = Set(defaults.stringArray(forKey: Keys.ambientExcludedDisplayKeys) ?? [])
+        self.solarExcludedDisplayKeys = Set(defaults.stringArray(forKey: Keys.solarExcludedDisplayKeys) ?? [])
+        self.builtInSyncExcludedDisplayKeys = Set(defaults.stringArray(forKey: Keys.builtInSyncExcludedDisplayKeys) ?? [])
 
         if let data = defaults.data(forKey: Keys.savedSnapshots),
            let decoded = try? JSONDecoder().decode([String: ProtectedDisplaySnapshot].self, from: data) {

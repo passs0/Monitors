@@ -74,6 +74,10 @@ struct DisplayInfo: Identifiable, @unchecked Sendable {
         "\(vendorNumber)-\(modelNumber)-\(serialNumber)-\(isBuiltIn ? "builtin" : "ext")"
     }
 
+    var supportsNativeHiDPI: Bool {
+        availableModes.contains(where: \.isHiDPI)
+    }
+
     var isTV: Bool {
         guard !isBuiltIn else { return false }
         if let mode = currentMode, (mode.cgMode.ioFlags & 0x0010_0000) != 0 {

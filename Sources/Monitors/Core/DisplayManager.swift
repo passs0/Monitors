@@ -214,15 +214,29 @@ final class DisplayManager {
         }
     }
 
+    private(set) var lastMirrorErrorCode: Int32?
+
     @discardableResult
     func setMirror(displayID: CGDirectDisplayID, mirrorOf masterID: CGDirectDisplayID) -> Bool {
+        lastMirrorErrorCode = nil
         var config: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return false }
-        CGConfigureDisplayMirrorOfDisplay(config, displayID, masterID)
-        if CGCompleteDisplayConfiguration(config, .permanently) == .success {
+        let beginErr = CGBeginDisplayConfiguration(&config)
+        guard beginErr == .success, let config else {
+            lastMirrorErrorCode = beginErr.rawValue
+            return false
+        }
+        let cfgErr = CGConfigureDisplayMirrorOfDisplay(config, displayID, masterID)
+        if cfgErr != .success {
+            lastMirrorErrorCode = cfgErr.rawValue
+            CGCancelDisplayConfiguration(config)
+            return false
+        }
+        let completeErr = CGCompleteDisplayConfiguration(config, .forSession)
+        if completeErr == .success {
             refreshDisplays()
             return true
         } else {
+            lastMirrorErrorCode = completeErr.rawValue
             CGCancelDisplayConfiguration(config)
             return false
         }
@@ -457,10 +471,37 @@ final class DisplayManager {
             if lhs.width != rhs.width { return lhs.width > rhs.width }
             return lhs.height > rhs.height
         }
+        var deduped: [DisplayModeDescriptor] = []
+        for mode in sorted {
+            if let last = deduped.last,
+               last.width == mode.width,
+               last.isHiDPI == mode.isHiDPI,
+               abs(last.height - mode.height) <= 2 {
+                continue
+            }
+            deduped.append(mode)
+        }
         return (
-            hidpi: sorted.filter(\.isHiDPI),
-            lodpi: sorted.filter { !$0.isHiDPI }
+            hidpi: deduped.filter(\.isHiDPI),
+            lodpi: deduped.filter { !$0.isHiDPI }
         )
+    }
+
+    func isDefaultDisplayMode(_ mode: DisplayModeDescriptor, in display: DisplayInfo) -> Bool {
+        guard !display.isBuiltIn else { return false }
+        let hasHiDPI = display.availableModes.contains(where: \.isHiDPI)
+        if hasHiDPI && !mode.isHiDPI {
+            return false
+        }
+        if display.availableModes.contains(where: { $0.isHiDPI && $0.isDefault }) {
+            return display.availableModes.contains {
+                $0.width == mode.width && $0.height == mode.height && $0.isHiDPI == mode.isHiDPI && $0.isDefault
+            }
+        }
+        if let rawDefault = display.availableModes.first(where: \.isDefault) {
+            return mode.width == rawDefault.width && mode.height == rawDefault.height
+        }
+        return false
     }
 
     func isNoNotchVariant(_ mode: DisplayModeDescriptor, in display: DisplayInfo) -> Bool {

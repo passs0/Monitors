@@ -39,19 +39,20 @@ final class VirtualDisplayService {
     func scaledHiDPIResolutions(forPhysicalWidth physicalW: Int, physicalHeight physicalH: Int) -> [(width: Int, height: Int)] {
         guard physicalW > 0, physicalH > 0 else { return [] }
         let aspect = Double(physicalH) / Double(physicalW)
-        let maxLogicalW = min(physicalW, 3840)
+        // macOS CGVirtualDisplay drops >1920 HiDPI modes if maxPixelsWide reaches 7680 (8K);
+        // cap logical width at 3360 (6720 px) for 4K+ panels, while allowing full 100% HiDPI on 1080p/1440p.
+        let maxLogicalW = physicalW >= 3840
+            ? min(Int((Double(physicalW) * 0.875).rounded()), 3360)
+            : physicalW
 
-        var widths: [Int] = [
-            physicalW,
-            Int((Double(physicalW) * 0.875).rounded()),
-            Int((Double(physicalW) * 0.8).rounded()),
-            Int((Double(physicalW) * 0.75).rounded()),
-            Int((Double(physicalW) * (2.0 / 3.0)).rounded()),
-            Int((Double(physicalW) * 0.5625).rounded()),
-            physicalW / 2
-        ]
-        let standardWidths = [2560, 2304, 2048, 1920, 1680, 1600, 1440, 1280]
-        widths.append(contentsOf: standardWidths)
+        var widths: [Int] = [physicalW]
+        for pct in stride(from: 85, through: 35, by: -5) {
+            widths.append(Int((Double(physicalW) * Double(pct) / 100.0).rounded()))
+        }
+        widths.append(Int((Double(physicalW) * 0.875).rounded()))
+        widths.append(Int((Double(physicalW) * (2.0 / 3.0)).rounded()))
+        widths.append(Int((Double(physicalW) * 0.5625).rounded()))
+        widths.append(contentsOf: [2560, 2304, 2048, 1920, 1680, 1600, 1440, 1280])
 
         var seen = Set<Int>()
         var results: [(width: Int, height: Int)] = []
@@ -132,10 +133,6 @@ final class VirtualDisplayService {
             modes.append(mode)
         }
 
-        appendMode(w: pixelWidth, h: pixelHeight, hz: effectiveHz)
-        if abs(effectiveHz - 60.0) > 0.5 {
-            appendMode(w: pixelWidth, h: pixelHeight, hz: 60.0)
-        }
         if hiDPI {
             for candidate in [(width, height)] + extraHiDPIModes {
                 guard candidate.width * 2 <= pixelWidth, candidate.height * 2 <= pixelHeight else { continue }
@@ -144,6 +141,10 @@ final class VirtualDisplayService {
                     appendMode(w: candidate.width, h: candidate.height, hz: 60.0)
                 }
             }
+        }
+        appendMode(w: pixelWidth, h: pixelHeight, hz: effectiveHz)
+        if abs(effectiveHz - 60.0) > 0.5 {
+            appendMode(w: pixelWidth, h: pixelHeight, hz: 60.0)
         }
         guard !modes.isEmpty else { return nil }
 

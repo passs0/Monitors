@@ -219,7 +219,9 @@ struct MainWindowView: View {
                         set: { appState.displayManager.applyDisplayMode($0, for: display.id) }
                     )) {
                         ForEach(combinedModes) { mode in
+                            let isDefaultMode = appState.displayManager.isDefaultDisplayMode(mode, in: display)
                             let suffix = [
+                                isDefaultMode ? "Default" : nil,
                                 appState.displayManager.isNoNotchVariant(mode, in: display) ? "No Notch" : nil,
                                 mode.isHiDPI ? nil : "LoDPI"
                             ].compactMap { $0 }.joined(separator: " · ")
@@ -257,9 +259,10 @@ struct MainWindowView: View {
                 Text("Resolution")
             }
 
-            if !display.isBuiltIn {
+            let activeMirror = appState.activeHiDPIMirror(for: display.id)
+            if activeMirror != nil || appState.canEnableExternalHiDPI(for: display) {
                 Section {
-                    if let activeMirror = appState.activeHiDPIMirror(for: display.id) {
+                    if let activeMirror {
                         LabeledContent("Subpixel HiDPI Active") {
                             HStack(spacing: 10) {
                                 Text("\(activeMirror.width)×\(activeMirror.height) HiDPI")
@@ -301,7 +304,7 @@ struct MainWindowView: View {
                                     }
                                 }
 
-                                Button(appState.isTogglingExternalHiDPI ? "Enabling…" : "Enable HiDPI") {
+                                Button(appState.isTogglingExternalHiDPI ? "Enabling…" : "Enable Subpixel HiDPI") {
                                     let targetW = activePreset?.width ?? virtualHiDPIPresetWidth
                                     let targetH = activePreset?.height ?? virtualHiDPIPresetHeight
                                     Task {
@@ -319,6 +322,11 @@ struct MainWindowView: View {
                                 .disabled(appState.isTogglingExternalHiDPI)
                                 .buttonStyle(.borderedProminent)
                             }
+                        }
+                        if let error = appState.lastHiDPIError {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.red)
                         }
                     }
                 } header: {
