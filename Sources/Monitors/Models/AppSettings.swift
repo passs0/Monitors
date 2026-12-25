@@ -29,6 +29,15 @@ final class AppSettings {
         static let globalHotkeysEnabled = "globalHotkeysEnabled"
         static let useModernHUD = "useModernHUD"
         static let syncBrightnessWithBuiltIn = "syncBrightnessWithBuiltIn"
+        static let sunriseSunsetSyncEnabled = "sunriseSunsetSyncEnabled"
+        static let solarUseCustomSchedule = "solarUseCustomSchedule"
+        static let solarCustomSunriseMinutes = "solarCustomSunriseMinutes"
+        static let solarCustomSunsetMinutes = "solarCustomSunsetMinutes"
+        static let solarTransitionMinutes = "solarTransitionMinutes"
+        static let solarMinBrightness = "solarMinBrightness"
+        static let solarMaxBrightness = "solarMaxBrightness"
+        static let solarLatitude = "solarLatitude"
+        static let solarLongitude = "solarLongitude"
         static let savedSnapshots = "savedDisplaySnapshots"
     }
 
@@ -94,6 +103,54 @@ final class AppSettings {
         didSet { defaults.set(syncBrightnessWithBuiltIn, forKey: Keys.syncBrightnessWithBuiltIn) }
     }
 
+    var sunriseSunsetSyncEnabled: Bool {
+        didSet { defaults.set(sunriseSunsetSyncEnabled, forKey: Keys.sunriseSunsetSyncEnabled) }
+    }
+
+    var solarUseCustomSchedule: Bool {
+        didSet { defaults.set(solarUseCustomSchedule, forKey: Keys.solarUseCustomSchedule) }
+    }
+
+    var solarCustomSunriseMinutes: Int {
+        didSet { defaults.set(solarCustomSunriseMinutes, forKey: Keys.solarCustomSunriseMinutes) }
+    }
+
+    var solarCustomSunsetMinutes: Int {
+        didSet { defaults.set(solarCustomSunsetMinutes, forKey: Keys.solarCustomSunsetMinutes) }
+    }
+
+    var solarTransitionMinutes: Double {
+        didSet { defaults.set(solarTransitionMinutes, forKey: Keys.solarTransitionMinutes) }
+    }
+
+    var solarMinBrightness: Double {
+        didSet { defaults.set(solarMinBrightness, forKey: Keys.solarMinBrightness) }
+    }
+
+    var solarMaxBrightness: Double {
+        didSet { defaults.set(solarMaxBrightness, forKey: Keys.solarMaxBrightness) }
+    }
+
+    var solarLatitude: Double? {
+        didSet {
+            if let solarLatitude {
+                defaults.set(solarLatitude, forKey: Keys.solarLatitude)
+            } else {
+                defaults.removeObject(forKey: Keys.solarLatitude)
+            }
+        }
+    }
+
+    var solarLongitude: Double? {
+        didSet {
+            if let solarLongitude {
+                defaults.set(solarLongitude, forKey: Keys.solarLongitude)
+            } else {
+                defaults.removeObject(forKey: Keys.solarLongitude)
+            }
+        }
+    }
+
     var savedSnapshots: [String: ProtectedDisplaySnapshot] {
         didSet {
             if let data = try? JSONEncoder().encode(savedSnapshots) {
@@ -117,7 +174,14 @@ final class AppSettings {
             Keys.configProtectionEnabled: false,
             Keys.globalHotkeysEnabled: true,
             Keys.useModernHUD: ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26,
-            Keys.syncBrightnessWithBuiltIn: false
+            Keys.syncBrightnessWithBuiltIn: false,
+            Keys.sunriseSunsetSyncEnabled: false,
+            Keys.solarUseCustomSchedule: false,
+            Keys.solarCustomSunriseMinutes: 390,
+            Keys.solarCustomSunsetMinutes: 1110,
+            Keys.solarTransitionMinutes: 60.0,
+            Keys.solarMinBrightness: 0.20,
+            Keys.solarMaxBrightness: 1.0
         ])
 
         self.ambientDimmingEnabled = defaults.bool(forKey: Keys.ambientDimmingEnabled)
@@ -134,6 +198,15 @@ final class AppSettings {
         self.globalHotkeysEnabled = defaults.bool(forKey: Keys.globalHotkeysEnabled)
         self.useModernHUD = defaults.bool(forKey: Keys.useModernHUD)
         self.syncBrightnessWithBuiltIn = defaults.bool(forKey: Keys.syncBrightnessWithBuiltIn)
+        self.sunriseSunsetSyncEnabled = defaults.bool(forKey: Keys.sunriseSunsetSyncEnabled)
+        self.solarUseCustomSchedule = defaults.bool(forKey: Keys.solarUseCustomSchedule)
+        self.solarCustomSunriseMinutes = defaults.integer(forKey: Keys.solarCustomSunriseMinutes)
+        self.solarCustomSunsetMinutes = defaults.integer(forKey: Keys.solarCustomSunsetMinutes)
+        self.solarTransitionMinutes = defaults.double(forKey: Keys.solarTransitionMinutes)
+        self.solarMinBrightness = defaults.double(forKey: Keys.solarMinBrightness)
+        self.solarMaxBrightness = defaults.double(forKey: Keys.solarMaxBrightness)
+        self.solarLatitude = defaults.object(forKey: Keys.solarLatitude) as? Double
+        self.solarLongitude = defaults.object(forKey: Keys.solarLongitude) as? Double
 
         let savedIDs = defaults.array(forKey: Keys.excludedExternalDisplayIDs) as? [Int] ?? []
         self.excludedExternalDisplayIDs = Set(savedIDs.map(UInt32.init))

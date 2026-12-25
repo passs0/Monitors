@@ -800,21 +800,89 @@ struct MainWindowView: View {
 
                 let externals = appState.displayManager.displays.filter { !$0.isBuiltIn }
                 ForEach(externals) { display in
-                    Toggle("Control \(display.name)", isOn: Binding(
-                        get: { !appState.settings.excludedExternalDisplayIDs.contains(display.id) },
-                        set: { included in
-                            if included {
-                                appState.settings.excludedExternalDisplayIDs.remove(display.id)
-                            } else {
-                                appState.settings.excludedExternalDisplayIDs.insert(display.id)
+                    HStack {
+                        Toggle("Control \(display.name)", isOn: Binding(
+                            get: { !appState.settings.excludedExternalDisplayIDs.contains(display.id) },
+                            set: { included in
+                                if included {
+                                    appState.settings.excludedExternalDisplayIDs.remove(display.id)
+                                } else {
+                                    appState.settings.excludedExternalDisplayIDs.insert(display.id)
+                                }
                             }
+                        ))
+                        if let delta = appState.externalBrightnessDelta(for: display), abs(delta) >= 0.01 {
+                            Spacer()
+                            let pct = Int((delta * 100).rounded())
+                            Text(pct >= 0 ? "+\(pct)% offset" : "\(pct)% offset")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
-                    ))
+                    }
                 }
             } header: {
                 Text("External Monitor Auto-Dimming")
             } footer: {
-                Text("Maps the Mac's perceived ambient light to external display brightness using DDC/CI or software gamma dimming.")
+                Text("Maps the Mac's perceived ambient light or built-in display to external monitors using DDC/CI or software dimming. Per-display brightness offsets (deltas) are preserved so external monitors can always be tuned independently.")
+            }
+
+            Section {
+                Toggle("Sync External Brightness with Sunrise–Sunset", isOn: $appState.settings.sunriseSunsetSyncEnabled)
+                    .onChange(of: appState.settings.sunriseSunsetSyncEnabled) { _, enabled in
+                        if enabled && !appState.settings.solarUseCustomSchedule {
+                            appState.locationService.requestLocationIfNeeded()
+                        }
+                    }
+
+                let solar = appState.currentSolarStatus()
+                LabeledContent("Solar Phase") {
+                    Text("\(solar.phase.rawValue) (\(Int((solar.target * 100).rounded()))% base)")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("Sunrise / Sunset") {
+                    Text("\(solar.times.sunrise.formatted(date: .omitted, time: .shortened)) / \(solar.times.sunset.formatted(date: .omitted, time: .shortened))")
+                        .monospacedDigit()
+                }
+
+                Toggle("Use Custom Schedule", isOn: $appState.settings.solarUseCustomSchedule)
+
+                if appState.settings.solarUseCustomSchedule {
+                    DatePicker("Sunrise Time", selection: solarMinutesBinding(\.solarCustomSunriseMinutes), displayedComponents: .hourAndMinute)
+                    DatePicker("Sunset Time", selection: solarMinutesBinding(\.solarCustomSunsetMinutes), displayedComponents: .hourAndMinute)
+                } else {
+                    LabeledContent("Location") {
+                        HStack(spacing: 8) {
+                            if let lat = appState.settings.solarLatitude, let lon = appState.settings.solarLongitude {
+                                Text(String(format: "%.2f°, %.2f°", lat, lon))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("Estimated from Time Zone")
+                                    .foregroundStyle(.secondary)
+                            }
+                            Button("Update") {
+                                appState.locationService.refreshLocation()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                LabeledContent("Night Brightness") {
+                    sliderRow(value: $appState.settings.solarMinBrightness, range: 0.05...0.8, suffix: "%", scale: 100)
+                }
+                LabeledContent("Day Brightness") {
+                    sliderRow(value: $appState.settings.solarMaxBrightness, range: 0.2...1.0, suffix: "%", scale: 100)
+                }
+                LabeledContent("Transition Window") {
+                    sliderRow(value: $appState.settings.solarTransitionMinutes, range: 15...120, suffix: " min", scale: 1)
+                }
+            } header: {
+                Text("Sunrise–Sunset Sync")
+            } footer: {
+                Text("Smoothly ramps external DDC/CI display brightness around local sunrise and sunset while preserving each monitor's manual brightness delta.")
             }
 
             Section {
@@ -1086,5 +1154,20 @@ struct MainWindowView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 56, alignment: .trailing)
         }
+    }
+
+    private func solarMinutesBinding(_ keyPath: ReferenceWritableKeyPath<AppSettings, Int>) -> Binding<Date> {
+        Binding(
+            get: {
+                let minutes = appState.settings[keyPath: keyPath]
+                let start = Calendar.current.startOfDay(for: Date())
+                return start.addingTimeInterval(Double(minutes) * 60.0)
+            },
+            set: { newDate in
+                let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                let minutes = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+                appState.settings[keyPath: keyPath] = max(0, min(1439, minutes))
+            }
+        )
     }
 }

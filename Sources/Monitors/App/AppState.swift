@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import MonitorsCore
 import Observation
 
 enum SidebarTab: String, CaseIterable, Identifiable {
@@ -29,6 +30,7 @@ final class AppState {
     let displayManager = DisplayManager()
     let ambientLightService = AmbientLightService()
     let appearanceService = AppearanceService()
+    let locationService = LocationService()
     let virtualDisplayService = VirtualDisplayService()
     var streamManager = StreamManager()
     var edrOverlayService = EDROverlayService()
@@ -40,14 +42,71 @@ final class AppState {
 
     private var pollingTask: Task<Void, Never>?
     private var lastDisplayIDs: Set<CGDirectDisplayID> = []
-    private var lastBuiltInBrightness: Double?
-    private var lastAmbientTarget: Double?
+    private let brightnessSyncEngine = BrightnessSyncEngine()
+    private var lastSyncBaseTarget: Double?
 
     init() {
         lastDisplayIDs = Set(displayManager.displays.map(\.id))
         SharedAppStateRef.current = self
+        configureSyncCallbacks()
         configureHotkeys()
+        if settings.sunriseSunsetSyncEnabled && !settings.solarUseCustomSchedule {
+            locationService.requestLocationIfNeeded()
+        }
         restartPollingLoop()
+    }
+
+    private func configureSyncCallbacks() {
+        locationService.onLocationUpdated = { [weak self] lat, lon in
+            guard let self else { return }
+            self.settings.solarLatitude = lat
+            self.settings.solarLongitude = lon
+        }
+
+        displayManager.onUserBrightnessChanged = { [weak self] display, newBrightness in
+            guard let self, let baseTarget = self.lastSyncBaseTarget else { return }
+            self.brightnessSyncEngine.registerManualAdjustment(
+                forKey: display.uniqueKey,
+                newBrightness: newBrightness,
+                currentBaseTarget: baseTarget
+            )
+        }
+
+        displayManager.onDDCProbed = { [weak self] display in
+            self?.brightnessSyncEngine.resetOffset(forKey: display.uniqueKey)
+        }
+    }
+
+    func currentSolarStatus(at date: Date = Date()) -> (times: SolarTimes, phase: SolarPhase, target: Double) {
+        let times: SolarTimes
+        if settings.solarUseCustomSchedule {
+            times = SolarCalculator.customSolarTimes(
+                for: date,
+                sunriseMinutes: settings.solarCustomSunriseMinutes,
+                sunsetMinutes: settings.solarCustomSunsetMinutes
+            )
+        } else {
+            let lat = settings.solarLatitude ?? 37.7749
+            let lon = settings.solarLongitude ?? SolarCalculator.estimatedLongitude()
+            times = SolarCalculator.calculateSolarTimes(for: date, latitude: lat, longitude: lon)
+                ?? SolarCalculator.customSolarTimes(
+                    for: date,
+                    sunriseMinutes: settings.solarCustomSunriseMinutes,
+                    sunsetMinutes: settings.solarCustomSunsetMinutes
+                )
+        }
+        let evaluation = SolarCalculator.evaluateBrightness(
+            at: date,
+            solarTimes: times,
+            minBrightness: settings.solarMinBrightness,
+            maxBrightness: settings.solarMaxBrightness,
+            transitionMinutes: settings.solarTransitionMinutes
+        )
+        return (times, evaluation.phase, evaluation.target)
+    }
+
+    func externalBrightnessDelta(for display: DisplayInfo) -> Double? {
+        brightnessSyncEngine.offset(forKey: display.uniqueKey)
     }
 
     func syncHotkeySetting() {
@@ -115,7 +174,6 @@ final class AppState {
                     self.hotkeyOSDService.startMediaKeyTapIfTrusted()
                 }
                 self.tickAmbientServices()
-                self.tickBrightnessSync()
                 self.checkDisplayProtection()
                 for display in self.displayManager.displays {
                     self.displayManager.brightnessController.reapplyGammaIfDrifted(for: display)
@@ -126,25 +184,64 @@ final class AppState {
         }
     }
 
-    private func tickBrightnessSync() {
-        guard settings.syncBrightnessWithBuiltIn,
-              !settings.ambientDimmingEnabled,
-              let builtIn = displayManager.displays.first(where: { $0.isBuiltIn }),
-              let current = displayManager.brightnessController.getBuiltInBrightness(displayID: builtIn.id) else {
-            lastBuiltInBrightness = nil
-            return
+    func tickAmbientServices() {
+        let needsALS = settings.ambientDimmingEnabled || settings.autoAppearanceEnabled
+        let lux = needsALS ? ambientLightService.sampleLux() : nil
+
+        let builtInTarget: Double?
+        if settings.syncBrightnessWithBuiltIn,
+           let builtIn = displayManager.displays.first(where: { $0.isBuiltIn }),
+           let current = displayManager.brightnessController.getBuiltInBrightness(displayID: builtIn.id) {
+            builtInTarget = current
+        } else {
+            builtInTarget = nil
         }
-        guard let prev = lastBuiltInBrightness else {
-            // Establish baseline without overwriting the external monitor's current brightness.
-            lastBuiltInBrightness = current
-            return
+
+        let ambientTarget: Double?
+        if settings.ambientDimmingEnabled, let lux {
+            ambientTarget = ambientLightService.targetBrightness(
+                forLux: lux,
+                minLux: settings.ambientMinLux,
+                maxLux: settings.ambientMaxLux,
+                minBrightness: settings.ambientMinBrightness,
+                maxBrightness: settings.ambientMaxBrightness
+            )
+        } else {
+            ambientTarget = nil
         }
-        let delta = current - prev
-        guard abs(delta) > 0.015 else { return }
-        lastBuiltInBrightness = current
-        for display in displayManager.displays where !display.isBuiltIn {
-            let next = max(0.05, min(1.0, display.brightness + delta))
-            displayManager.setBrightness(next, for: display.id)
+
+        let solarTarget: Double? = settings.sunriseSunsetSyncEnabled ? currentSolarStatus().target : nil
+
+        if let baseTarget = BrightnessSyncEngine.combinedBaseTarget(
+            builtInBrightness: builtInTarget,
+            ambientTarget: ambientTarget,
+            solarTarget: solarTarget
+        ) {
+            lastSyncBaseTarget = baseTarget
+            for display in displayManager.displays where !display.isBuiltIn {
+                if settings.excludedExternalDisplayIDs.contains(display.id) {
+                    continue
+                }
+                if let next = brightnessSyncEngine.targetBrightness(
+                    forKey: display.uniqueKey,
+                    currentBrightness: display.brightness,
+                    baseTarget: baseTarget
+                ) {
+                    displayManager.setBrightness(next, for: display.id, isSyncAdjustment: true)
+                }
+            }
+        } else {
+            lastSyncBaseTarget = nil
+            brightnessSyncEngine.resetAll()
+        }
+
+        if settings.autoAppearanceEnabled, let lux {
+            appearanceService.evaluate(
+                lux: lux,
+                thresholdLux: settings.appearanceDarkThresholdLux,
+                hysteresisLux: settings.appearanceHysteresisLux,
+                debounceSeconds: settings.appearanceDebounceSeconds
+            )
         }
     }
 
@@ -262,51 +359,6 @@ final class AppState {
         }
         if removedAny {
             displayManager.refreshDisplays()
-        }
-    }
-
-    func tickAmbientServices() {
-        if !settings.ambientDimmingEnabled {
-            lastAmbientTarget = nil
-        }
-
-        guard settings.ambientDimmingEnabled || settings.autoAppearanceEnabled,
-              let lux = ambientLightService.sampleLux() else { return }
-
-        if settings.ambientDimmingEnabled {
-            let target = ambientLightService.targetBrightness(
-                forLux: lux,
-                minLux: settings.ambientMinLux,
-                maxLux: settings.ambientMaxLux,
-                minBrightness: settings.ambientMinBrightness,
-                maxBrightness: settings.ambientMaxBrightness
-            )
-
-            if let prev = lastAmbientTarget {
-                let delta = target - prev
-                if abs(delta) > 0.02 {
-                    lastAmbientTarget = target
-                    for display in displayManager.displays where !display.isBuiltIn {
-                        if settings.excludedExternalDisplayIDs.contains(display.id) {
-                            continue
-                        }
-                        let next = max(0.05, min(1.0, display.brightness + delta))
-                        displayManager.setBrightness(next, for: display.id)
-                    }
-                }
-            } else {
-                // Establish baseline on first sample so manual brightness adjustments are never overwritten.
-                lastAmbientTarget = target
-            }
-        }
-
-        if settings.autoAppearanceEnabled {
-            appearanceService.evaluate(
-                lux: lux,
-                thresholdLux: settings.appearanceDarkThresholdLux,
-                hysteresisLux: settings.appearanceHysteresisLux,
-                debounceSeconds: settings.appearanceDebounceSeconds
-            )
         }
     }
 }

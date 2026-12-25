@@ -24,7 +24,7 @@
 
 - **Unified Brightness & Volume:** Control built-in and external display brightness, hardware monitor volume, and software dimming from the menu bar or main window.
 - **Resolution & Arrangement:** Switch HiDPI and refresh-rate modes and reposition multiple displays on an interactive drag-and-drop canvas with edge snapping.
-- **Ambient External Dimming:** Automatically adjusts external monitor brightness to match the room lighting perceived by your Mac's ambient light sensor.
+- **Ambient & Sunrise–Sunset Sync:** Automatically adjusts external DDC/CI monitor brightness to match your Mac's ambient light sensor, built-in display, or local sunrise–sunset schedule while preserving per-monitor manual brightness offsets.
 - **Automatic Dark & Light Mode:** Switches system appearance based on ambient light with hysteresis and a sustain delay to prevent flicker.
 - **Virtual Screens:** Create custom HiDPI virtual displays for headless setups, Sidecar, or streaming.
 - **Picture-in-Picture & 3D LUTs:** Stream any display or window into a floating PiP window with real-time brightness, contrast, saturation, sharpness, and imported `.cube` LUTs.
@@ -50,7 +50,7 @@
 
 ## Install
 
-Download **`monitors-v1.1.0.dmg`** from [Releases](https://github.com/passs0/monitors/releases/latest) and drag `Monitors.app` to `/Applications`.
+Download **`monitors-v1.2.0.dmg`** from [Releases](https://github.com/passs0/monitors/releases/latest) and drag `Monitors.app` to `/Applications`.
 
 Or build from source:
 ```zsh

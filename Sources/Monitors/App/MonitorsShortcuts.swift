@@ -42,6 +42,21 @@ struct ToggleAmbientDimmingIntent: AppIntent {
     }
 }
 
+struct ToggleSunriseSunsetSyncIntent: AppIntent {
+    static let title: LocalizedStringResource = "Toggle Sunrise–Sunset Sync"
+    static let description = IntentDescription("Turns sunrise–sunset brightness sync for external monitors on or off.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let state = SharedAppStateRef.current else {
+            return .result(dialog: "Open Monitors to toggle sunrise–sunset sync.")
+        }
+        state.settings.sunriseSunsetSyncEnabled.toggle()
+        let status = state.settings.sunriseSunsetSyncEnabled ? "enabled" : "disabled"
+        return .result(dialog: "Sunrise–sunset sync \(status).")
+    }
+}
+
 struct ToggleAutoAppearanceIntent: AppIntent {
     static let title: LocalizedStringResource = "Toggle Auto Dark/Light Mode"
     static let description = IntentDescription("Turns ambient-light-based Dark/Light Mode switching on or off.")
@@ -113,6 +128,12 @@ struct MonitorsShortcuts: AppShortcutsProvider {
             phrases: ["Toggle ambient dimming in \(.applicationName)"],
             shortTitle: "Toggle Ambient Dimming",
             systemImageName: "sun.min.fill"
+        )
+        AppShortcut(
+            intent: ToggleSunriseSunsetSyncIntent(),
+            phrases: ["Toggle sunrise sunset sync in \(.applicationName)"],
+            shortTitle: "Toggle Sunrise–Sunset Sync",
+            systemImageName: "sun.horizon.fill"
         )
         AppShortcut(
             intent: ToggleAutoAppearanceIntent(),

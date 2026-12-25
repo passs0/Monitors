@@ -12,6 +12,8 @@ final class DisplayManager {
 
     let ddcController = DDCController()
     let brightnessController: BrightnessController
+    var onUserBrightnessChanged: ((DisplayInfo, Double) -> Void)?
+    var onDDCProbed: ((DisplayInfo) -> Void)?
 
     private typealias SetRotationFn = @convention(c) (CGDirectDisplayID, Int32) -> Int32
     private typealias ConfigureEnabledFn = @convention(c) (CGDisplayConfigRef?, CGDirectDisplayID, Bool) -> Int32
@@ -144,6 +146,7 @@ final class DisplayManager {
                             self.displays[idx].brightness = ddc.brightness
                             self.displays[idx].ddcVolume = ddc.volume
                             self.displays[idx].isMuted = ddc.muted
+                            self.onDDCProbed?(self.displays[idx])
                         }
                     }
                 }
@@ -151,11 +154,14 @@ final class DisplayManager {
         }
     }
 
-    func setBrightness(_ value: Double, for displayID: CGDirectDisplayID) {
+    func setBrightness(_ value: Double, for displayID: CGDirectDisplayID, isSyncAdjustment: Bool = false) {
         guard let idx = displays.firstIndex(where: { $0.id == displayID }) else { return }
         let clamped = max(0.0, min(1.0, value))
         displays[idx].brightness = clamped
         brightnessController.setBrightness(clamped, for: displays[idx])
+        if !isSyncAdjustment && !displays[idx].isBuiltIn {
+            onUserBrightnessChanged?(displays[idx], clamped)
+        }
     }
 
     func setSoftwareDimming(_ enabled: Bool, for displayID: CGDirectDisplayID) {

@@ -255,6 +255,17 @@ struct MenuBarView: View {
     private var automationTogglesSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             toggleRow(title: "Ambient External Dimming", systemImage: "sun.min", isOn: $appState.settings.ambientDimmingEnabled)
+            toggleRow(
+                title: "Sunrise–Sunset Sync",
+                systemImage: "sun.horizon",
+                trailingValue: appState.settings.sunriseSunsetSyncEnabled ? appState.currentSolarStatus().phase.rawValue : nil,
+                isOn: $appState.settings.sunriseSunsetSyncEnabled
+            )
+            .onChange(of: appState.settings.sunriseSunsetSyncEnabled) { _, enabled in
+                if enabled && !appState.settings.solarUseCustomSchedule {
+                    appState.locationService.requestLocationIfNeeded()
+                }
+            }
             toggleRow(title: "Sync with Built-in Brightness", systemImage: "sun.max", isOn: $appState.settings.syncBrightnessWithBuiltIn)
             toggleRow(
                 title: "Auto Dark / Light Mode",
