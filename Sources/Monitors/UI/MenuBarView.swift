@@ -807,38 +807,31 @@ struct MenuBarView: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Auto-Stop Condition")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                Picker("Auto-Stop", selection: $appState.keepAwakeService.stopCondition) {
-                    Text("Indefinite").tag(KeepAwakeService.StopCondition.indefinite)
-                    Text("Timer").tag(KeepAwakeService.StopCondition.timer)
-                    Text("Process").tag(KeepAwakeService.StopCondition.process)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Auto-Stop")
+                        .font(.subheadline)
+                    Spacer()
+                    Picker("Auto-Stop", selection: $appState.keepAwakeService.stopCondition) {
+                        Text("Indefinite").tag(KeepAwakeService.StopCondition.indefinite)
+                        Text("Timer").tag(KeepAwakeService.StopCondition.timer)
+                        Text("Process").tag(KeepAwakeService.StopCondition.process)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
 
                 switch appState.keepAwakeService.stopCondition {
                 case .indefinite:
                     EmptyView()
 
                 case .timer:
-                    HStack(spacing: 4) {
-                        ForEach([15, 30, 60, 120, 240], id: \.self) { mins in
-                            let label = mins >= 60 ? "\(mins / 60)h" : "\(mins)m"
-                            let selected = appState.keepAwakeService.timerDurationMinutes == mins
-                            Button(label) {
-                                appState.keepAwakeService.timerDurationMinutes = mins
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .tint(selected ? .accentColor : .secondary)
-                        }
-                    }
-
                     HStack {
+                        Text("Duration")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
                         Stepper(
                             value: $appState.keepAwakeService.timerDurationMinutes,
                             in: 1...1440,
@@ -847,8 +840,31 @@ struct MenuBarView: View {
                             Text("\(appState.keepAwakeService.timerDurationMinutes) min")
                                 .font(.subheadline.monospacedDigit())
                         }
-                        Spacer()
-                        if let remaining = appState.keepAwakeService.remainingSeconds {
+                        .fixedSize()
+                    }
+
+                    HStack(spacing: 6) {
+                        ForEach([15, 30, 60, 120, 240], id: \.self) { mins in
+                            let label = mins >= 60 ? "\(mins / 60)h" : "\(mins)m"
+                            let selected = appState.keepAwakeService.timerDurationMinutes == mins
+                            Button {
+                                appState.keepAwakeService.timerDurationMinutes = mins
+                            } label: {
+                                Text(label)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(selected ? .accentColor : .secondary)
+                        }
+                    }
+
+                    if let remaining = appState.keepAwakeService.remainingSeconds {
+                        HStack {
+                            Text("Remaining")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Spacer()
                             Text(KeepAwakeService.formatDuration(remaining))
                                 .font(.subheadline.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(Color.accentColor)

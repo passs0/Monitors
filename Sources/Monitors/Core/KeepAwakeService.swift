@@ -103,7 +103,7 @@ final class KeepAwakeService {
 
     nonisolated private static let sudoersPath = "/private/etc/sudoers.d/monitors-sleep-restore"
     nonisolated private static let sudoersTempPath = "/private/etc/sudoers.d/.monitors-sleep-restore.tmp"
-    nonisolated private static let sudoersRule = "%admin ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0"
+    nonisolated private static let sudoersRule = "%admin ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1"
 
     @ObservationIgnored nonisolated(unsafe) private var assertionID: IOPMAssertionID = 0
     @ObservationIgnored nonisolated(unsafe) private var hasAssertion = false
@@ -366,11 +366,31 @@ final class KeepAwakeService {
 
         isAuthorizingCDM = true
         Task { [weak self] in
-            let result = await Self.runPrivilegedShell(command)
+            let enabledWithoutPrompt = await Task.detached(priority: .userInitiated) {
+                Self.setSleepDisabledWithoutPrompt(true)
+            }.value
             guard let self else {
                 try? FileManager.default.removeItem(at: lockURL)
                 return
             }
+
+            if enabledWithoutPrompt {
+                self.isAuthorizingCDM = false
+                guard self.closedDisplayModeEnabled else {
+                    try? FileManager.default.removeItem(at: lockURL)
+                    self.disableClosedDisplayMode()
+                    return
+                }
+                self.cdmLockFileURL = lockURL
+                self.startUserCrashWatchdog(lockURL: lockURL)
+                self.isSystemSleepDisabledExternally = false
+                if !self.isEnabled {
+                    self.isEnabled = true
+                }
+                return
+            }
+
+            let result = await Self.runPrivilegedShell(command)
             self.isAuthorizingCDM = false
 
             switch result {
@@ -633,9 +653,14 @@ final class KeepAwakeService {
     }
 
     nonisolated private static func restoreSleepWithoutPrompt() -> Bool {
+        setSleepDisabledWithoutPrompt(false)
+    }
+
+    nonisolated private static func setSleepDisabledWithoutPrompt(_ disabled: Bool) -> Bool {
+        let value = disabled ? "1" : "0"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-        process.arguments = ["-n", "/usr/bin/pmset", "-a", "disablesleep", "0"]
+        process.arguments = ["-n", "/usr/bin/pmset", "-a", "disablesleep", value]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -643,7 +668,7 @@ final class KeepAwakeService {
         do {
             try process.run()
             process.waitUntilExit()
-            return process.terminationStatus == 0 && !readPMSetSleepDisabled()
+            return process.terminationStatus == 0 && readPMSetSleepDisabled() == disabled
         } catch {
             return false
         }
