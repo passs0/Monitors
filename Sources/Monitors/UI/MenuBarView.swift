@@ -16,9 +16,7 @@ struct MenuBarView: View {
     }
 
     @Bindable var appState: AppState
-    var onOpenSettings: () -> Void = {}
-    var onCheckUpdates: () -> Void = {}
-    var onQuit: () -> Void = {}
+    var onSubmenuChanged: (Bool) -> Void = { _ in }
     @State private var activeSubmenu: Submenu?
     @State private var selectedDisplayID: CGDirectDisplayID?
     @State private var draftResolutionIndices: [CGDirectDisplayID: Int] = [:]
@@ -42,19 +40,23 @@ struct MenuBarView: View {
                 automationTogglesSection
                 Divider()
                 submenusSection
-                Divider()
-                footerSection
             }
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
         .frame(width: 330)
         .id(activeSubmenu)
-        .onAppear {
+        .onChange(of: activeSubmenu) { _, newValue in
+            onSubmenuChanged(newValue != nil)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .monitorsMenuWillOpen)) { _ in
+            activeSubmenu = nil
             selectedDisplayID = appState.displayManager.displayUnderCursor()?.id
                 ?? appState.displayManager.displays.first?.id
             appState.keepAwakeService.refreshExternalSleepDisabled()
         }
-        .onDisappear {
+        .onReceive(NotificationCenter.default.publisher(for: .monitorsMenuDidClose)) { _ in
             activeSubmenu = nil
         }
     }
@@ -460,40 +462,6 @@ struct MenuBarView: View {
                 badge: "",
                 systemImage: "slider.horizontal.3"
             )
-        }
-    }
-
-    private var footerSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            footerRow(title: "Display Settings…", systemImage: "gearshape", shortcut: "⌘,", action: onOpenSettings)
-            footerRow(title: "Check for Updates…", systemImage: "arrow.triangle.2.circlepath", action: onCheckUpdates)
-            Divider()
-                .padding(.vertical, 4)
-            footerRow(title: "Quit Monitors", systemImage: "power", shortcut: "⌘Q", action: onQuit)
-        }
-    }
-
-    private func footerRow(
-        title: String,
-        systemImage: String,
-        shortcut: String? = nil,
-        action: @escaping () -> Void
-    ) -> some View {
-        HoverMenuRow(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18)
-                Text(title)
-                    .font(.body)
-                Spacer()
-                if let shortcut {
-                    Text(shortcut)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.tertiary)
-                }
-            }
         }
     }
 

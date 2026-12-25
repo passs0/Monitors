@@ -6,18 +6,9 @@ struct MonitorsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuBarView(
-                appState: appDelegate.appState,
-                onOpenSettings: { appDelegate.openMainWindow() },
-                onCheckUpdates: { appDelegate.checkForUpdates() },
-                onQuit: { appDelegate.quitApp() }
-            )
-        } label: {
-            Image(systemName: "display")
-                .accessibilityLabel("Monitors")
+        Settings {
+            EmptyView()
         }
-        .menuBarExtraStyle(.window)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Monitors") {
@@ -48,9 +39,17 @@ struct MonitorsApp: App {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let appState = AppState()
     private var mainWindow: NSWindow?
+    private var statusItem: NSStatusItem!
+    private let statusMenu = NSMenu()
+    private var menuHostingView: MenuHostingView<MenuBarView>?
+    private var footerItems: [NSMenuItem] = []
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setupStatusItem()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         appState.keepAwakeService.stopAll(synchronous: true)
@@ -63,27 +62,107 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    func dismissMenuBarExtraWindow() {
-        for win in NSApp.windows where win !== mainWindow && win.isVisible && win.className.contains("MenuBarExtra") {
-            win.orderOut(nil)
+    private func setupStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem.button {
+            let image = NSImage(systemSymbolName: "display", accessibilityDescription: "Monitors")
+            image?.isTemplate = true
+            button.image = image
         }
-        if let win = NSApp.keyWindow, win !== mainWindow {
-            win.orderOut(nil)
+
+        statusMenu.delegate = self
+        statusMenu.autoenablesItems = false
+
+        let rootView = MenuBarView(
+            appState: appState,
+            onSubmenuChanged: { [weak self] isSubmenuActive in
+                self?.setFooterHidden(isSubmenuActive)
+            }
+        )
+        let hosting = MenuHostingView(rootView: rootView)
+        hosting.fixedWidth = 330
+        menuHostingView = hosting
+
+        let contentItem = NSMenuItem()
+        contentItem.view = hosting
+        statusMenu.addItem(contentItem)
+
+        let topSeparator = NSMenuItem.separator()
+        let settingsItem = NSMenuItem(
+            title: "Display Settings…",
+            action: #selector(handleOpenSettings),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        settingsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+
+        let updatesItem = NSMenuItem(
+            title: "Check for Updates…",
+            action: #selector(handleCheckUpdates),
+            keyEquivalent: ""
+        )
+        updatesItem.target = self
+        updatesItem.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
+
+        let bottomSeparator = NSMenuItem.separator()
+        let quitItem = NSMenuItem(
+            title: "Quit Monitors",
+            action: #selector(handleQuit),
+            keyEquivalent: "q"
+        )
+        quitItem.target = self
+        quitItem.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
+
+        footerItems = [topSeparator, settingsItem, updatesItem, bottomSeparator, quitItem]
+        for item in footerItems {
+            statusMenu.addItem(item)
+        }
+
+        statusItem.menu = statusMenu
+    }
+
+    private func setFooterHidden(_ hidden: Bool) {
+        for item in footerItems {
+            item.isHidden = hidden
         }
     }
 
+    // MARK: - NSMenuDelegate
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        setFooterHidden(false)
+        NotificationCenter.default.post(name: .monitorsMenuWillOpen, object: nil)
+        menuHostingView?.updateFittingSize()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        NotificationCenter.default.post(name: .monitorsMenuDidClose, object: nil)
+        setFooterHidden(false)
+    }
+
+    // MARK: - Actions
+
+    @objc private func handleOpenSettings() {
+        openMainWindow()
+    }
+
+    @objc private func handleCheckUpdates() {
+        checkForUpdates()
+    }
+
+    @objc private func handleQuit() {
+        quitApp()
+    }
+
     func checkForUpdates() {
-        dismissMenuBarExtraWindow()
         Task { await appState.updateService.checkForUpdates(presentIfUpToDate: true) }
     }
 
     func quitApp() {
-        dismissMenuBarExtraWindow()
         NSApplication.shared.terminate(nil)
     }
 
     func openMainWindow() {
-        dismissMenuBarExtraWindow()
         if mainWindow == nil {
             let hosting = NSHostingController(rootView: MainWindowView(appState: appState))
             let window = NSWindow(contentViewController: hosting)
@@ -97,5 +176,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         mainWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+extension Notification.Name {
+    static let monitorsMenuWillOpen = Notification.Name("monitorsMenuWillOpen")
+    static let monitorsMenuDidClose = Notification.Name("monitorsMenuDidClose")
+}
+
+private final class MenuHostingView<Content: View>: NSHostingView<Content> {
+    var fixedWidth: CGFloat = 330
+
+    override func layout() {
+        super.layout()
+        updateFittingSize()
+    }
+
+    func updateFittingSize() {
+        let fitting = fittingSize
+        let targetSize = NSSize(width: fixedWidth, height: ceil(fitting.height))
+        if abs(frame.size.width - targetSize.width) > 0.5 || abs(frame.size.height - targetSize.height) > 0.5 {
+            setFrameSize(targetSize)
+        }
     }
 }
