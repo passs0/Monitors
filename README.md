@@ -5,7 +5,7 @@
 <h1 align="center">Monitors</h1>
 
 <p align="center">
-  Native macOS display utility for brightness, monitor controls, virtual screens, and picture-in-picture.
+  Native macOS display utility for brightness, monitor controls, keep-awake, virtual screens, and picture-in-picture.
 </p>
 
 <p align="center">
@@ -22,13 +22,15 @@
 
 ## What it does
 
-- **Unified Brightness & Volume:** Control built-in and external display brightness, hardware monitor volume, and software dimming from the menu bar or main window.
-- **Resolution & Arrangement:** Switch HiDPI and refresh-rate modes and reposition multiple displays on an interactive drag-and-drop canvas with edge snapping.
-- **Ambient & Sunrise–Sunset Sync:** Automatically adjusts external DDC/CI monitor brightness to match your Mac's ambient light sensor, built-in display, or local sunrise–sunset schedule while preserving per-monitor manual brightness offsets.
-- **Automatic Dark & Light Mode:** Switches system appearance based on ambient light with hysteresis and a sustain delay to prevent flicker.
-- **Virtual Screens:** Create custom HiDPI virtual displays for headless setups, Sidecar, or streaming.
-- **Picture-in-Picture & 3D LUTs:** Stream any display or window into a floating PiP window with real-time brightness, contrast, saturation, sharpness, and imported `.cube` LUTs.
-- **XDR / EDR Headroom Boost:** Unlock extra peak brightness headroom on compatible Apple XDR and Mini-LED displays.
+- **Unified Brightness, Volume & Input Switching:** Control built-in and external display brightness, hardware monitor volume and mute, software dimming, and DDC/CI input sources (HDMI 1/2, DisplayPort 1/2, USB-C) from the menu bar or main window.
+- **Resolution, Rotation & Arrangement:** Switch HiDPI and refresh-rate modes (including notch and no-notch options), rotate external monitors (0°, 90°, 180°, 270°), disconnect or reconnect external displays in software, snap layouts on a drag-and-drop canvas, and protect saved configurations across wake or reconnect.
+- **Virtual Screens & External Subpixel HiDPI:** Create custom HiDPI virtual displays for headless setups, Sidecar, or streaming, or mirror a 2× Retina virtual screen onto standard external monitors for sharper subpixel HiDPI scaling.
+- **Ambient & Sunrise–Sunset Sync:** Match external DDC/CI monitor brightness to your Mac's ambient light sensor, built-in display, or local sunrise–sunset schedule (automatic location or custom times) while preserving per-monitor manual offsets.
+- **Automatic Dark & Light Mode:** Switch system appearance from ambient light using hysteresis and a sustain delay to prevent flicker.
+- **Keep Awake & Closed-Display Mode:** Prevent display sleep and screensavers while open, or keep your Mac running with the lid closed and automatically restore normal sleep when stopped, when a timer expires, or when a watched app or process exits.
+- **Picture-in-Picture & 3D LUTs:** Stream any display or window into a floating PiP window with real-time brightness, contrast, saturation, sharpness, and imported `.cube` 3D LUTs.
+- **XDR / EDR Boost & Color Profiles:** Unlock extra peak brightness headroom on compatible Apple XDR and Mini-LED displays and switch ColorSync profiles per monitor.
+- **Hotkeys, OSD & Apple Shortcuts:** Adjust external brightness (`⌥⌘↑` / `⌥⌘↓`, or `F1` / `F2` on external monitors with Accessibility permission) and DDC volume (`⌥⌘→` / `⌥⌘←`) with a Liquid Glass or classic HUD, or automate displays and Keep Awake from Apple Shortcuts.
 
 ## How it compares
 
